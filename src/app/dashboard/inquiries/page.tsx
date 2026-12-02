@@ -246,9 +246,6 @@ function InquiriesContent() {
       });
       setUpgradeModalOpen(true);
     } else {
-      if (activeConv.productId) {
-        unlockLead(company.id, activeConv.productId, currentTier);
-      }
       setUnlockTrigger((prev) => prev + 1);
     }
   };

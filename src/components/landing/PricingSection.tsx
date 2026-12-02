@@ -34,9 +34,9 @@ export function PricingSection() {
       features: [
         'Unified account: Buy & Sell simultaneously',
         'Up to 50 active trading board listings',
-        '25 WTB quotes & lead unlocks per month',
-        'Full CSV catalog & wholesale stock upload',
+        '20 lead unlocks & 25 WTB quotes per month',
         'Automated niche WTB & inventory alerts',
+        'Featured listing placement on board',
         '0% transaction commission on all deals',
       ],
       ctaText: 'Activate Silver',

@@ -4,6 +4,7 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { requireApprovedUser, requireAdmin, requireUser, AuthError } from '@/lib/auth/guards';
 import { processWtbNotificationQueue } from '@/lib/email/dispatcher';
 import { processMatchesForNewWtb } from '@/lib/matching/match-service';
+import { checkCombinedListingQuota } from '@/lib/listings/quota';
 import type { WtbRequest } from '@/types/database';
 
 export interface WtbInput {
@@ -98,6 +99,23 @@ export async function createWtbRequest(data: WtbInput): Promise<WtbActionResult>
     }
 
     const admin = createAdminClient();
+
+    // 1b. Enforce combined active listing quota (WTS + WTB) for non-admins
+    if (!auth.isAdmin) {
+      const quota = await checkCombinedListingQuota(admin, {
+        companyId: auth.company?.id,
+        userId: effectiveBuyerUserId,
+        email: effectiveBuyerEmail,
+        tier: auth.company?.tier || auth.company?.membership_tier || 'bronze',
+      });
+      if (!quota.allowed) {
+        return {
+          success: false,
+          code: 'LISTING_LIMIT_EXCEEDED',
+          error: quota.errorMessage || 'Active listing limit reached for your plan.',
+        };
+      }
+    }
 
     // 2. Resolve category_id safely
     let resolvedCategoryId = data.categoryId;

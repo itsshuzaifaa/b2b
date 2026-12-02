@@ -23,12 +23,12 @@ export const metadata = {
 export default function MembershipPage() {
   const comparisonFeatures = [
     { name: 'Dual Buying & Selling Capabilities', bronze: 'Full', silver: 'Full', gold: 'Full' },
-    { name: 'Active Trading Board Listings', bronze: 'Up to 15', silver: 'Up to 50', gold: 'Unlimited' },
-    { name: 'WTB Quotes & Lead Unlocks / Month', bronze: '10 / month', silver: '25 / month', gold: 'Unlimited' },
+    { name: 'Active Trading Board Listings', bronze: 'Up to 15 (Combined)', silver: 'Up to 50 (Combined)', gold: 'Unlimited' },
+    { name: 'Lead Unlocks & WTB Quotes / Month', bronze: '2 unlocks / 10 quotes', silver: '20 unlocks / 25 quotes', gold: 'Unlimited unlocks / 50 quotes' },
     { name: 'Direct Member-to-Member Messaging', bronze: 'Yes', silver: 'Yes', gold: 'Yes' },
     { name: 'Official Verified Member Badge', bronze: 'Yes', silver: 'Yes', gold: 'Priority Spotlight' },
     { name: 'Transaction Commission', bronze: '0%', silver: '0%', gold: '0%' },
-    { name: 'CSV Catalog & Inventory Upload', bronze: '—', silver: 'Full Access', gold: 'Full Access' },
+    { name: 'Bulk CSV / Excel Catalog Upload', bronze: '—', silver: '—', gold: 'Admin Concierge Upload' },
     { name: 'Automated Niche WTB & Stock Alerts', bronze: '—', silver: 'Yes', gold: 'Instant Real-Time' },
     { name: 'Listing Spotlight on Live Trading Board', bronze: '—', bronzeSub: 'Standard', silver: 'Featured', gold: 'Top 3 Pin & Highlight' },
     { name: 'Business Verification Speed', bronze: 'Standard (1-2 days)', silver: 'Express (12h)', gold: 'Priority (under 4h)' },

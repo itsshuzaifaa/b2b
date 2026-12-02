@@ -176,7 +176,19 @@ export default function ListingsPage() {
                 localStorage.setItem(STORAGE_KEY, JSON.stringify(updatedListings));
               } catch {}
             }
-            currentWtsItems = updatedListings.map((l) => ({ ...l, lotType: 'WTS' as const }));
+            const companyEmailNorm = (company?.email || company?.contact_email || '').toLowerCase().trim();
+            currentWtsItems = updatedListings
+              .filter((l: any) => {
+                if (l.lotType === 'WTB') return false;
+                if (!company?.id && !companyEmailNorm) return true;
+                const itemCompId = l.companyId || l.company_id;
+                const itemEmail = (l.contactEmail || l.contact_email || '').toLowerCase().trim();
+                return (
+                  (company?.id && itemCompId === company.id) ||
+                  (companyEmailNorm && itemEmail === companyEmailNorm)
+                );
+              })
+              .map((l) => ({ ...l, lotType: 'WTS' as const }));
           }
         }
 
@@ -219,14 +231,22 @@ export default function ListingsPage() {
           } catch {}
         }
 
-        // 2. Load WTB lots from localStorage
+        // 2. Load WTB lots from localStorage (scoped to current company)
         const wtbLots: ListingItem[] = [];
         try {
           const rawUserWtbs = localStorage.getItem('b2b_user_wtb_requests_v2');
           if (rawUserWtbs) {
             const parsed = JSON.parse(rawUserWtbs);
             if (Array.isArray(parsed)) {
+              const companyEmailNorm = (company?.email || company?.contact_email || '').toLowerCase().trim();
               parsed.forEach((w: any) => {
+                const wCompId = w.companyId || w.company_id;
+                const wEmail = (w.contactEmail || w.buyer_email || '').toLowerCase().trim();
+                const belongsToCaller =
+                  (!company?.id && !companyEmailNorm) ||
+                  (company?.id && wCompId === company.id) ||
+                  (companyEmailNorm && wEmail === companyEmailNorm);
+                if (!belongsToCaller) return;
                 wtbLots.push({
                   id: w.id,
                   lotType: 'WTB' as const,
@@ -669,15 +689,26 @@ export default function ListingsPage() {
   };
 
   const hasItemMatch = (item: ListingItem) => {
-    return matches.some(
-      (m) =>
+    const itemTitleNorm = (item.title || '').toLowerCase().trim();
+    const itemEanNorm = item.ean && item.ean !== 'n/a' ? item.ean.toLowerCase().trim() : '';
+    return matches.some((m) => {
+      if (item.lotType === 'WTB') {
+        const wtbTitleNorm = (m.wtbProductName || '').toLowerCase().trim();
+        const wtbEanNorm = (m.wtbBarcode || '').toLowerCase().trim();
+        return (
+          m.wtbId === item.id ||
+          Boolean(itemEanNorm && wtbEanNorm && wtbEanNorm === itemEanNorm) ||
+          Boolean(wtbTitleNorm && itemTitleNorm && (wtbTitleNorm.includes(itemTitleNorm) || itemTitleNorm.includes(wtbTitleNorm)))
+        );
+      }
+      const wtsTitleNorm = (m.wtsTitle || '').toLowerCase().trim();
+      const wtsEanNorm = (m.wtsBarcode || '').toLowerCase().trim();
+      return (
         m.wtsProductId === item.id ||
-        (m.wtsBarcode && item.ean && m.wtsBarcode === item.ean && item.ean !== 'n/a') ||
-        (m.wtsTitle && item.title && (
-          m.wtsTitle.toLowerCase().includes(item.title.toLowerCase()) ||
-          item.title.toLowerCase().includes(m.wtsTitle.toLowerCase())
-        ))
-    );
+        Boolean(itemEanNorm && wtsEanNorm && wtsEanNorm === itemEanNorm) ||
+        Boolean(wtsTitleNorm && itemTitleNorm && (wtsTitleNorm.includes(itemTitleNorm) || itemTitleNorm.includes(wtsTitleNorm)))
+      );
+    });
   };
 
   const activeCount = listings.filter(
@@ -694,12 +725,14 @@ export default function ListingsPage() {
     if (lotTypeFilter === 'WTS' && (item.lotType || 'WTS') !== 'WTS') return false;
     if (lotTypeFilter === 'WTB' && item.lotType !== 'WTB') return false;
 
+    const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
-      !searchQuery.trim() ||
-      item.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.ean.includes(searchQuery) ||
-      item.description.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      (item.itemCode && item.itemCode.toLowerCase().includes(searchQuery.toLowerCase()));
+      !q ||
+      item.title.toLowerCase().includes(q) ||
+      (item.brand && item.brand.toLowerCase().includes(q)) ||
+      (item.ean && item.ean.toLowerCase().includes(q)) ||
+      (item.description && item.description.toLowerCase().includes(q)) ||
+      (item.itemCode && item.itemCode.toLowerCase().includes(q));
 
     if (!matchesSearch) return false;
 
@@ -975,15 +1008,32 @@ export default function ListingsPage() {
         </div>
 
         {/* Search Input */}
-        <div className="relative w-full sm:w-64">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by title, EAN or code"
-            className="w-full pl-5 pr-10 py-2 text-[13px] bg-white border border-[#EAEFF6] rounded-full text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0A6CFF] transition font-medium"
-          />
-          <Search className="w-4 h-4 text-[#94A3B8] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex items-center gap-2 w-full sm:w-auto">
+          <label htmlFor="listings-search" className="text-[12.5px] font-extrabold text-[#0B1F3A] shrink-0">
+            Search
+          </label>
+          <div className="relative w-full sm:w-64">
+            <input
+              id="listings-search"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Code, EAN, name or description..."
+              className="w-full pl-4 pr-9 py-2 text-[13px] bg-white border border-[#CBD5E1] rounded-full text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0A6CFF] transition font-medium"
+            />
+            {searchQuery ? (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0B1F3A] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            ) : (
+              <Search className="w-4 h-4 text-[#94A3B8] absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            )}
+          </div>
         </div>
       </div>
 

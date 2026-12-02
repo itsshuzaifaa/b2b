@@ -82,8 +82,8 @@ export default function ContactPage() {
       a: 'Zero percent (0%). B2B LINK OÜ operates purely as an information and vetting network. Counterparties transact directly without intermediary escrow markups.',
     },
     {
-      q: 'How do I submit bulk CSV manifests for catalogue listing?',
-      a: 'Active Silver and Gold members can upload bulk CSV catalogs straight from the seller dashboard, or email manifests directly to jeff@b2blink.com for automated ingestion.',
+      q: 'How do I submit bulk CSV or Excel manifests for catalogue listing?',
+      a: 'Gold members can request a bulk CSV or Excel catalog upload directly from their dashboard via our Admin Concierge desk, or email manifests to catalog@b2blink.eu for verified ingestion.',
     },
   ];
 

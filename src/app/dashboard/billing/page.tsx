@@ -100,7 +100,12 @@ function BillingContent() {
             companyId,
             tier: data.subscription.tier,
             status: data.subscription.status,
-            amountGbp: data.subscription.tier === 'gold' ? 179 : 79,
+            amountGbp:
+              data.subscription.tier === 'gold'
+                ? 179
+                : data.subscription.tier === 'silver'
+                ? 79
+                : 0,
             interval: 'month',
             currentPeriodStart: new Date(data.subscription.current_period_start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
             currentPeriodEnd: new Date(data.subscription.current_period_end).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }),
@@ -369,8 +374,8 @@ function BillingContent() {
     }
   };
 
-  const currentTier = (effectiveCompanyTier !== 'bronze' ? effectiveCompanyTier : (subscription?.tier || 'bronze')) as MembershipTier;
-  const isPaidActive = currentTier !== 'bronze' && (subscription?.status === 'active' || subscription?.cancelAtPeriodEnd || effectiveCompanyTier !== 'bronze');
+  const currentTier = effectiveCompanyTier;
+  const isPaidActive = currentTier !== 'bronze' && (subscription?.status === 'active' || subscription?.cancelAtPeriodEnd);
   const isCancelingAtPeriodEnd = Boolean(subscription?.cancelAtPeriodEnd && currentTier !== 'bronze');
 
   return (
@@ -454,10 +459,10 @@ function BillingContent() {
                 </h2>
                 <p className="text-[14px] text-[#5B6B82] mt-1">
                   {currentTier === 'gold'
-                    ? 'Unlimited listings, priority spotlights & 50 RFQ quotes/mo'
+                    ? 'Unlimited listings, priority spotlights, Admin Concierge bulk uploads & 50 RFQ quotes/mo'
                     : currentTier === 'silver'
-                    ? '50 active listings, CSV batch uploads & 25 RFQ quotes/mo'
-                    : '15 active listings, 10 RFQ quotes/mo (Basic free trading package)'}
+                    ? '50 active listings (combined), 20 lead unlocks & 25 RFQ quotes/mo'
+                    : '15 active listings (combined), 2 lead unlocks & 10 RFQ quotes/mo (Free)'}
                 </p>
               </div>
               <div className="text-left sm:text-right shrink-0">
@@ -494,7 +499,7 @@ function BillingContent() {
                 ? `Auto-renewal is off. No further charges will occur. Full ${TIER_PRICING[currentTier].name} benefits remain active until ${subscription?.currentPeriodEnd}.`
                 : isPaidActive
                 ? 'Card will automatically renew each month. You can cancel anytime.'
-                : 'Upgrade anytime to unlock CSV batch importing and unlimited products.'}
+                : 'Upgrade to Gold to unlock Admin Concierge bulk CSV/Excel uploads and unlimited listings.'}
             </div>
 
             <div className="flex items-center gap-3">
@@ -553,9 +558,9 @@ function BillingContent() {
                 </span>
               </div>
               <div className="flex items-center justify-between pb-2.5 border-b border-white/10">
-                <span className="text-slate-300">CSV Bulk Uploads</span>
-                <span className={`font-bold ${currentTier !== 'bronze' ? 'text-emerald-400' : 'text-slate-500'}`}>
-                  {currentTier !== 'bronze' ? 'Enabled' : 'Disabled (Silver+)'}
+                <span className="text-slate-300">Bulk CSV / Excel Uploads</span>
+                <span className={`font-bold ${currentTier === 'gold' ? 'text-emerald-400' : 'text-slate-500'}`}>
+                  {currentTier === 'gold' ? 'Enabled (Admin Concierge)' : 'Gold Only'}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -1023,7 +1028,7 @@ function BillingContent() {
                       Popular
                     </span>
                   </div>
-                  <div className="text-[12px] text-[#5B6B82]">50 active listings &bull; CSV uploads &bull; 25 quotes/mo</div>
+                  <div className="text-[12px] text-[#5B6B82]">50 active listings (combined) &bull; 20 unlocks &bull; 25 quotes/mo</div>
                 </div>
                 <div className="font-black text-[16px] text-[#0B1F3A]">
                   €79<span className="text-[12px] font-normal text-[#5B6B82]">/mo</span>

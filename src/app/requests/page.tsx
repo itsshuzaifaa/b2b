@@ -319,15 +319,21 @@ function RequestsContent() {
             {/* Search Bar & Category Dropdown */}
             <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
               {/* Search */}
-              <div className="relative flex-1 sm:w-[280px] lg:w-[320px]">
-                <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search brand, model, or keyword..."
-                  className="w-full pl-9 pr-4 py-2 text-[13.5px] bg-white border-2 border-[#CBD5E1] rounded-xl text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#16A34A] transition font-medium"
-                />
+              <div className="flex items-center gap-2 flex-1">
+                <label htmlFor="requests-search" className="text-[12.5px] font-extrabold text-[#0B1F3A] shrink-0">
+                  Search
+                </label>
+                <div className="relative flex-1 sm:w-[280px] lg:w-[320px]">
+                  <Search className="w-4 h-4 text-[#64748B] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    id="requests-search"
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder="Code, EAN, name, or description..."
+                    className="w-full pl-9 pr-4 py-2 text-[13.5px] bg-white border-2 border-[#CBD5E1] rounded-xl text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#16A34A] transition font-medium"
+                  />
+                </div>
               </div>
 
               {/* Category Dropdown */}

@@ -4,6 +4,7 @@ import { fetchAllRows } from '@/lib/supabase/paginate';
 import { requireUser, requireApprovedUser, requireAdmin } from '@/lib/auth/guards';
 import type { Product } from '@/types/database';
 import { processMatchesForNewProduct } from '@/lib/matching/match-service';
+import { checkCombinedListingQuota } from '@/lib/listings/quota';
 
 /**
  * GET /api/products
@@ -296,7 +297,26 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({ success: true, product: data });
     } else {
-      // 2. Creating new product
+      // 2. Creating new product -> Enforce combined active listing quota for non-admins
+      if (!auth.isAdmin) {
+        const quota = await checkCombinedListingQuota(admin, {
+          companyId: effectiveCompanyId,
+          userId: auth.user?.id,
+          email: auth.company?.contact_email || auth.user?.email,
+          tier: auth.company?.tier || auth.company?.membership_tier || 'bronze',
+        });
+        if (!quota.allowed) {
+          return NextResponse.json(
+            {
+              success: false,
+              code: 'LISTING_LIMIT_EXCEEDED',
+              error: quota.errorMessage,
+            },
+            { status: 403 }
+          );
+        }
+      }
+
       payload.created_at = new Date().toISOString();
       const { data, error } = await admin
         .from('products')

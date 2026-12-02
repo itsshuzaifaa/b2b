@@ -322,11 +322,11 @@ export function getCompanySubscription(
   // Check external sources for higher active tiers
   let detectedTier: MembershipTier | null = null;
 
-  if (fallbackTier && fallbackTier !== 'bronze') {
+  if (fallbackTier) {
     detectedTier = fallbackTier;
   }
 
-  if (typeof window !== 'undefined') {
+  if (typeof window !== 'undefined' && !fallbackTier) {
     try {
       const regTier = localStorage.getItem('b2b_registered_tier') as MembershipTier;
       if (regTier && (regTier === 'silver' || regTier === 'gold')) {

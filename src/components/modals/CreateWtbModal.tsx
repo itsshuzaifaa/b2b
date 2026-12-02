@@ -135,20 +135,61 @@ export function CreateWtbModal({ isOpen, onClose, onSuccess, initialMode = 'WTB'
       const finalCategory = category === 'Other' && customCategory.trim() ? customCategory.trim() : category;
 
       if (tradeMode === 'WTS') {
-        // Save to seller listings store (WTS)
+        const pricingTag = isSpecialPricing ? ` | Pricing: ${pricingType.toUpperCase()}` : '';
+        const wtsTitle = `${brand ? `${brand} ` : ''}${productName.trim()}`;
+        const wtsDescription = notes
+          ? `${notes} | Stock Location: ${location}${pricingTag}`
+          : `Verified wholesale stock: ${brand} ${productName.trim()}. Condition: ${condition}.${pricingTag}`;
+
+        let createdProductId = `lst-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+        // Persist to Supabase FIRST so server-side quota/validation errors block submission
+        if (company?.id) {
+          const postRes = await fetch('/api/products', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              companyId: company.id,
+              title: wtsTitle,
+              brand,
+              condition,
+              description: wtsDescription,
+              barcodeOrSku: ean.trim() && ean.trim() !== 'n/a' ? ean.trim() : undefined,
+              categorySlug: finalCategory.toLowerCase().replace(/\s+/g, '-'),
+              unitPrice: effectivePrice,
+              quantityAvailable: qtyNum,
+              moq: Math.min(10, qtyNum),
+              isHot: true,
+              status: 'active',
+            }),
+          });
+          const postData = await postRes.json().catch(() => ({}));
+          if (!postRes.ok || !postData.success) {
+            setErrorMsg(postData.error || 'Failed to publish WTS listing. Please check your plan limits.');
+            setIsSubmitting(false);
+            return;
+          }
+          if (postData.product?.id) {
+            createdProductId = postData.product.id;
+          }
+        }
+
+        // Save to seller listings store (WTS) scoped to this company
         try {
           const localKey = 'b2b_seller_listings_v3';
           const existing = JSON.parse(localStorage.getItem(localKey) || '[]');
-          const pricingTag = isSpecialPricing ? ` | Pricing: ${pricingType.toUpperCase()}` : '';
           const newListingItem = {
-            id: `lst-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            title: `${brand ? `${brand} ` : ''}${productName.trim()}`,
+            id: createdProductId,
+            company_id: company?.id,
+            companyId: company?.id,
+            contactEmail: company?.email || company?.contact_email || '',
+            title: wtsTitle,
             brand,
             itemCode: itemCode || 'WTS-LOT',
             category: finalCategory,
             ean: ean.trim() || 'n/a',
             condition,
-            description: notes ? `${notes} | Stock Location: ${location}${pricingTag}` : `Verified wholesale stock: ${brand} ${productName.trim()}. Condition: ${condition}.${pricingTag}`,
+            description: wtsDescription,
             unitPrice: effectivePrice,
             pricingType,
             available: qtyNum,
@@ -163,31 +204,6 @@ export function CreateWtbModal({ isOpen, onClose, onSuccess, initialMode = 'WTB'
           window.dispatchEvent(new CustomEvent('b2b_listings_updated'));
           window.dispatchEvent(new CustomEvent('b2b_admin_update'));
         } catch {}
-
-        // Persist to Supabase & trigger automatic matching with open WTB requests (non-blocking for fast UI)
-        if (company?.id) {
-          const pricingTag = isSpecialPricing ? ` | Pricing: ${pricingType.toUpperCase()}` : '';
-          void fetch('/api/products', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              companyId: company.id,
-              title: `${brand ? `${brand} ` : ''}${productName.trim()}`,
-              brand,
-              condition,
-              description: notes ? `${notes} | Stock Location: ${location}${pricingTag}` : `Verified wholesale stock: ${brand} ${productName.trim()}. Condition: ${condition}.${pricingTag}`,
-              barcodeOrSku: ean.trim() && ean.trim() !== 'n/a' ? ean.trim() : undefined,
-              categorySlug: finalCategory.toLowerCase().replace(/\s+/g, '-'),
-              unitPrice: effectivePrice,
-              quantityAvailable: qtyNum,
-              moq: Math.min(10, qtyNum),
-              isHot: true,
-              status: 'active',
-            }),
-          }).catch((postErr) => {
-            console.warn('[POST PRODUCT ERROR]', postErr);
-          });
-        }
       } else {
         // Submit WTB request
         const buyerName = company?.contact_name || company?.name || 'Verified Buyer';
@@ -208,6 +224,12 @@ export function CreateWtbModal({ isOpen, onClose, onSuccess, initialMode = 'WTB'
           barcodeOrSku: ean.trim() || undefined,
           notes: `${notes ? `${notes} | ` : ''}Condition: ${condition} | Delivery: ${location} | Model: ${itemCode || 'Standard'}${pricingTag}`,
         });
+
+        if (!wtbRes.success) {
+          setErrorMsg(wtbRes.error || 'Failed to submit WTB request. Please check your plan limits.');
+          setIsSubmitting(false);
+          return;
+        }
 
         const effectiveWtbId = wtbRes.wtbRequestId || `wtb-usr-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
 
@@ -246,39 +268,6 @@ export function CreateWtbModal({ isOpen, onClose, onSuccess, initialMode = 'WTB'
             createdAt: new Date().toISOString(),
           };
           localStorage.setItem(localKey, JSON.stringify([newWtbItem, ...existing.filter((item: any) => item.id !== effectiveWtbId)]));
-
-          // Also save to seller listings store with lotType: 'WTB' so it appears on the seller's listings page
-          const sellerListingsKey = 'b2b_seller_listings_v3';
-          const existingSellerListings = JSON.parse(localStorage.getItem(sellerListingsKey) || '[]');
-          const sellerWtbListing = {
-            id: effectiveWtbId,
-            lotType: 'WTB',
-            title: `${brand ? `${brand} ` : ''}${productName.trim()}`,
-            brand: brand || 'Procurement',
-            itemCode: itemCode || 'WTB-REQ',
-            category: finalCategory,
-            ean: ean.trim() || 'n/a',
-            condition,
-            description: notes ? `${notes} | Location: ${location}${pricingTag}` : `Wanted: ${brand ? `${brand} ` : ''}${productName.trim()}.${pricingTag}`,
-            unitPrice: effectivePrice,
-            pricingType,
-            available: qtyNum,
-            moq: 1,
-            location,
-            status: 'Active' as const,
-            createdAt: new Date().toISOString(),
-            activatedAt: new Date().toISOString(),
-            companyId: company?.id,
-            company_id: company?.id,
-            companyName: company?.name || 'Verified Procurement Partner',
-            contactEmail: buyerEmail,
-            contactName: buyerName,
-            contactPhone: company?.phone || '',
-          };
-          localStorage.setItem(
-            sellerListingsKey,
-            JSON.stringify([sellerWtbListing, ...existingSellerListings.filter((item: any) => item.id !== effectiveWtbId)])
-          );
 
           // Save to admin moderated listings store
           const adminKey = 'b2b_admin_listings_v5';

@@ -17,7 +17,7 @@ export function FaqSection() {
     },
     {
       q: 'How does Wise payment settlement work for seller subscriptions?',
-      a: 'Upon registering as a Silver or Gold seller, your dashboard provides our verified Estonian entity Wise Business IBAN and reference code. You can transfer funds directly in GBP, EUR, or USD with near-instant clearing. Once Jeff marks your payment as received, your publishing and CSV tools unlock automatically.',
+      a: 'Upon registering as a Silver or Gold member, your dashboard provides our verified Estonian entity Wise Business IBAN and reference code. You can transfer funds directly in GBP, EUR, or USD with near-instant clearing. Once Jeff marks your payment as received, your upgraded tier limits (and Admin Concierge bulk CSV/Excel upload requests for Gold members) unlock automatically.',
     },
     {
       q: 'Why are there monthly quotation quotas on WTB requests?',

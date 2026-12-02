@@ -1432,7 +1432,7 @@ export function sellerWtbMatchEmail(props: SellerWtbMatchEmailProps): { subject:
 
     <h2 style="font-size: 20px; font-weight: 800; color: #0b1f3a; margin: 0 0 12px 0;">Hello ${props.sellerName},</h2>
     <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 20px 0;">
-      A qualified wholesale buyer has an active Want-To-Buy (WTB) procurement request matching your listing: <strong>${props.listingTitle}</strong>.
+      A qualified wholesale buyer has an active Want to Buy request matching your listing: <strong>${props.listingTitle}</strong>.
     </p>
 
     <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; margin-bottom: 24px;">
@@ -1451,7 +1451,7 @@ export function sellerWtbMatchEmail(props: SellerWtbMatchEmailProps): { subject:
         </tr>
         <tr>
           <td style="padding: 6px 0; color: #64748b;">Target Volume:</td>
-          <td style="padding: 6px 0; color: #0b1f3a; font-weight: 700;">${props.targetQuantity.toLocaleString()} units</td>
+          <td style="padding: 6px 0; color: #0b1f3a; font-weight: 700;">${props.targetQuantity.toLocaleString()} ${props.targetQuantity === 1 ? 'unit' : 'units'}</td>
         </tr>
         <tr>
           <td style="padding: 6px 0; color: #64748b;">Buyer Target Price:</td>
@@ -1474,7 +1474,7 @@ export function sellerWtbMatchEmail(props: SellerWtbMatchEmailProps): { subject:
     </div>
 
     <p style="font-size: 13.5px; color: #5B6B82; line-height: 1.6; margin: 0 0 16px 0;">
-      Submit a quotation or open direct messaging to connect with this buyer before other suppliers respond.
+      Log in to unlock buyer contacts and contact buyers before other suppliers respond.
     </p>
 
     <div style="margin-top: 24px; font-size: 14px; line-height: 1.6; color: #334155;">
@@ -1602,7 +1602,9 @@ export function consolidatedStockMatchEmail(props: ConsolidatedStockMatchEmailPr
         Ready to review all ${count} matches and connect with counterparties?
       </p>
       <p style="font-size: 12.5px; color: #5B6B82; margin: 0; line-height: 1.5;">
-        Log in to your B2B LINK Trading Workspace to unlock full pricing, request quotes, or message suppliers directly.
+        ${isBuyer
+          ? 'Log in to your B2B LINK Trading Workspace to unlock full pricing, request quotes, or message suppliers directly.'
+          : 'Log in to your B2B LINK Trading Workspace to unlock buyer contacts and contact buyers directly.'}
       </p>
     </div>
 

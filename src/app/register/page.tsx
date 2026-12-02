@@ -1405,6 +1405,15 @@ function RegisterContent() {
                     >
                       Privacy Policy
                     </button>
+                    , and acknowledge our{' '}
+                    <Link
+                      href="/cookie-policy"
+                      target="_blank"
+                      onClick={(e) => e.stopPropagation()}
+                      className="text-[#0A6CFF] font-bold hover:underline inline"
+                    >
+                      Cookie Policy
+                    </Link>
                     . <span className="text-red-500 font-bold">*</span>
                   </span>
                 </label>

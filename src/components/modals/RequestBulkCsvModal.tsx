@@ -25,6 +25,39 @@ export function RequestBulkCsvModal({ isOpen, onClose, company }: RequestBulkCsv
 
   if (!isOpen) return null;
 
+  const currentTier = ((company?.tier || (company as any)?.membership_tier || 'bronze') as string).toLowerCase();
+  const isGold = currentTier === 'gold';
+
+  if (!isGold) {
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0B1F3A]/70 backdrop-blur-sm">
+        <div className="relative w-full max-w-md bg-white rounded-[24px] p-6 shadow-2xl border border-[#EAEFF6] text-center space-y-4">
+          <button
+            onClick={onClose}
+            className="absolute right-4 top-4 p-1.5 rounded-full text-slate-400 hover:text-[#0B1F3A] hover:bg-slate-100 transition cursor-pointer"
+            aria-label="Close"
+          >
+            <X className="w-5 h-5" />
+          </button>
+          <div className="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center mx-auto">
+            <ShieldCheck className="w-6 h-6" />
+          </div>
+          <h3 className="text-[18px] font-extrabold text-[#0B1F3A]">Gold Membership Required</h3>
+          <p className="text-[13px] text-[#5B6B82] leading-relaxed">
+            Bulk CSV / Excel catalog upload requests are exclusive to <strong>Gold</strong> members. Bronze and Silver accounts cannot request bulk uploads.
+          </p>
+          <button
+            type="button"
+            onClick={onClose}
+            className="w-full py-2.5 rounded-full bg-[#0B1F3A] text-white text-[13px] font-bold cursor-pointer"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const supportEmail = 'catalog@b2blink.eu';
   const companyName = company?.name || company?.company_name || 'My Wholesale Company';
   const senderEmail = company?.email || '';

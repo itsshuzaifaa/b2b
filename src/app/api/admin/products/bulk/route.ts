@@ -100,15 +100,11 @@ export async function POST(req: NextRequest) {
 
     const effectiveCompanyId = comp.id;
 
-    // 3. Ensure company is approved & has Gold tier permissions (allowing unlimited listings for admin operations)
+    // 3. Ensure company is approved (preserve existing tier; Admin can upload into any account)
     const updates: Record<string, any> = {};
 
     if (comp.approval_status !== 'approved') {
       updates.approval_status = 'approved';
-    }
-    // Automatically grant Gold tier on admin upload so account has unlimited listings with zero quota limitations
-    if (comp.tier !== 'gold') {
-      updates.tier = 'gold';
     }
 
     if (Object.keys(updates).length > 0) {

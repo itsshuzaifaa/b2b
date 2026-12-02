@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth/auth-context';
 import type { TradeMatch } from '@/lib/matching/match-types';
 import { getStoredMatches, getUserMatches, dismissMatch } from '@/lib/matching/match-types';
+import { isLeadUnlocked } from '@/lib/leads/unlock-store';
 import { Skeleton } from '@/components/skeletons/Skeleton';
 import {
   Sparkles,
@@ -364,18 +365,36 @@ export function TradingMatchesWidget({
                     </div>
 
                     {/* Product Title */}
-                    <h4 className="text-[15px] font-bold text-[#0B1F3A] leading-snug line-clamp-2">
-                      {bundle.productTitle}
-                    </h4>
+                    {(() => {
+                      const isBundleUnlocked = bundle.matches.some(
+                        (m) =>
+                          isLeadUnlocked(userCompanyId, m.id) ||
+                          (m.wtbId ? isLeadUnlocked(userCompanyId, m.wtbId) : false) ||
+                          (m.wtsProductId ? isLeadUnlocked(userCompanyId, m.wtsProductId) : false)
+                      );
+                      return (
+                        <>
+                          <h4 className="text-[15px] font-bold text-[#0B1F3A] leading-snug line-clamp-2">
+                            {isBundleUnlocked
+                              ? bundle.productTitle
+                              : 'Locked Stock Match — Unlock to view product & SKU'}
+                          </h4>
 
-                    {bundle.barcode && (
-                      <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#64748B]">
-                        <span className="font-semibold">EAN/SKU:</span>
-                        <code className="bg-slate-100 text-[#0B1F3A] px-1.5 py-0.5 rounded text-[10.5px] font-mono">
-                          {bundle.barcode}
-                        </code>
-                      </div>
-                    )}
+                          {bundle.barcode && (
+                            <div className="mt-1 flex items-center gap-1.5 text-[11px] text-[#64748B]">
+                              <span className="font-semibold">EAN/SKU:</span>
+                              {isBundleUnlocked ? (
+                                <code className="bg-slate-100 text-[#0B1F3A] px-1.5 py-0.5 rounded text-[10.5px] font-mono">
+                                  {bundle.barcode}
+                                </code>
+                              ) : (
+                                <span className="italic text-slate-400">Hidden until unlocked</span>
+                              )}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
 
                     {/* Price & Quantity Summary Grid */}
                     <div className="grid grid-cols-2 gap-2 my-3 p-3 rounded-xl bg-[#F8FAFC] border border-[#F1F5F9]">

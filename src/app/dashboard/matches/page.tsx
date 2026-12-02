@@ -333,10 +333,7 @@ function MatchingStockContent() {
 
     const res = unlockLead(companyId, match.id, currentTier);
     if (res.success) {
-      if (match.wtbId) {
-        unlockLead(companyId, match.wtbId, currentTier);
-      }
-      setFeedbackNotice(`Successfully unlocked counterparty details for "${match.wtbProductName || match.wtsTitle}"! You can now send an official quotation.`);
+      setFeedbackNotice(`Successfully unlocked match & counterparty details! You can now view the product and send an official quotation.`);
       setTimeout(() => setFeedbackNotice(null), 5000);
       setUnlockTrigger((prev) => prev + 1);
     } else {
@@ -476,8 +473,9 @@ function MatchingStockContent() {
         const matchesTitle = (m.wtsTitle || '').toLowerCase().includes(q) || (m.wtbProductName || '').toLowerCase().includes(q);
         const matchesBuyer = (m.buyerCompanyName || '').toLowerCase().includes(q);
         const matchesSeller = (m.sellerCompanyName || '').toLowerCase().includes(q);
-        const matchesBarcode = (m.wtsBarcode || '').includes(q) || (m.wtbBarcode || '').includes(q);
-        if (!matchesTitle && !matchesBuyer && !matchesSeller && !matchesBarcode) {
+        const matchesBarcode = (m.wtsBarcode || '').toLowerCase().includes(q) || (m.wtbBarcode || '').toLowerCase().includes(q);
+        const matchesCondition = (m.wtsCondition || '').toLowerCase().includes(q);
+        if (!matchesTitle && !matchesBuyer && !matchesSeller && !matchesBarcode && !matchesCondition) {
           return false;
         }
       }
@@ -791,15 +789,31 @@ function MatchingStockContent() {
         </div>
 
         {/* Search */}
-        <div className="relative w-full sm:w-72 shrink-0">
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search brand, model, barcode or trader..."
-            className="w-full pl-9 pr-4 py-2 text-[13px] bg-white border border-[#CBD5E1] rounded-full text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0A6CFF] transition font-medium"
-          />
-          <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+          <label htmlFor="matches-search" className="text-[12.5px] font-extrabold text-[#0B1F3A] shrink-0">
+            Search
+          </label>
+          <div className="relative w-full sm:w-72">
+            <input
+              id="matches-search"
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Code, EAN, name, description or trader..."
+              className="w-full pl-9 pr-8 py-2 text-[13px] bg-white border border-[#CBD5E1] rounded-full text-[#0B1F3A] placeholder:text-[#94A3B8] focus:outline-none focus:border-[#0A6CFF] transition font-medium"
+            />
+            <Search className="w-4 h-4 text-[#94A3B8] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[#94A3B8] hover:text-[#0B1F3A] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -901,7 +915,14 @@ function MatchingStockContent() {
                     </div>
 
                     <h3 className="text-[17px] font-extrabold text-[#0B1F3A] leading-snug">
-                      {match.wtsTitle || match.wtbProductName}
+                      {isUnlocked ? (
+                        match.wtsTitle || match.wtbProductName
+                      ) : (
+                        <span className="inline-flex items-center gap-2 text-slate-500">
+                          <Lock className="w-4 h-4 text-slate-400 shrink-0" />
+                          <span>Locked Product Match &mdash; Unlock to view title &amp; SKU</span>
+                        </span>
+                      )}
                     </h3>
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-[#5B6B82]">
@@ -927,7 +948,12 @@ function MatchingStockContent() {
 
                     {match.wtsBarcode && match.wtsBarcode !== 'n/a' && (
                       <div className="text-[11.5px] font-mono text-slate-400">
-                        EAN: <span className="text-[#0B1F3A] font-semibold">{match.wtsBarcode}</span>
+                        EAN:{' '}
+                        {isUnlocked ? (
+                          <span className="text-[#0B1F3A] font-semibold">{match.wtsBarcode}</span>
+                        ) : (
+                          <span className="text-slate-400 italic">Hidden until unlocked</span>
+                        )}
                       </div>
                     )}
                   </div>
