@@ -35,6 +35,9 @@ import {
 } from 'lucide-react';
 import { AdminBulkCsvModal } from '@/components/admin/AdminBulkCsvModal';
 import { useAdminPermissions } from '@/app/site-admin/SiteAdminClientShell';
+import { PaginationBar } from '@/components/ui/PaginationBar';
+
+const PAGE_SIZE = 20;
 
 export default function SiteAdminListingsPage() {
   const { requirePermission } = useAdminPermissions();
@@ -42,6 +45,11 @@ export default function SiteAdminListingsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [tabFilter, setTabFilter] = useState<'all' | 'sell' | 'buy' | 'suspended'>('all');
   const [selectedCategory, setSelectedCategory] = useState('All categories');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [serverTotalSellCount, setServerTotalSellCount] = useState(0);
+  const [serverSuspendedCount, setServerSuspendedCount] = useState(0);
+  const [serverFilteredSellCount, setServerFilteredSellCount] = useState(0);
 
   // Modals & Single Actions
   const [selectedProduct, setSelectedProduct] = useState<AdminModeratedListing | null>(null);
@@ -61,46 +69,90 @@ export default function SiteAdminListingsPage() {
   const [isBulkCsvOpen, setIsBulkCsvOpen] = useState(false);
   const [bulkCsvMode, setBulkCsvMode] = useState<'WTS' | 'WTB'>('WTS');
 
-  const loadData = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [tabFilter, selectedCategory, debouncedSearch]);
+
+  const loadData = async (
+    pageToLoad = currentPage,
+    tabToLoad = tabFilter,
+    catToLoad = selectedCategory,
+    qToLoad = debouncedSearch
+  ) => {
     let dbItems: AdminModeratedListing[] = [];
     let wtbItems: AdminModeratedListing[] = [];
     let hasError = false;
 
-    // 1. Fetch live products (WTS)
+    const params = new URLSearchParams({
+      all: 'true',
+      page: String(pageToLoad),
+      limit: String(PAGE_SIZE),
+    });
+    if (tabToLoad === 'suspended') params.set('status', 'suspended');
+    if (catToLoad && catToLoad !== 'All categories') params.set('category', catToLoad);
+    if (qToLoad) params.set('q', qToLoad);
+
+    // 1. Fetch KPI counts + paginated live products (max 20) in parallel
     try {
-      const res = await fetch('/api/products?all=true', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (Array.isArray(data.products)) {
-          dbItems = data.products.map((p: any) => ({
-            id: p.id,
-            type: 'SELL' as const,
-            company_id: p.company_id || p.company?.id || '',
-            company_name: p.company?.name || p.company?.company_name || 'Verified Supplier',
-            seller_email: p.company?.email || p.company?.contact_email || '',
-            contact_name: p.company?.contact_name || 'Trade Desk',
-            contact_phone: p.company?.phone || '',
-            title: p.title || 'Wholesale Lot',
-            brand: p.brand || 'Wholesale',
-            item_code: p.barcode_or_sku || (p.id ? p.id.slice(0, 8) : 'MDL-2026'),
-            category_slug: p.category_slug || (p.category?.name || 'electronics').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
-            category_name: p.category?.name || p.category_name || 'Wholesale Goods',
-            ean: (p.barcode_or_sku && p.barcode_or_sku !== '195949048735' && p.barcode_or_sku !== '8806095087286' && p.barcode_or_sku !== '—') ? p.barcode_or_sku : 'n/a',
-            condition: p.condition || 'New',
-            unit_price: Number(p.unit_price) || 0,
-            currency: '€',
-            location: p.location || 'DE',
-            quantity_available: Number(p.quantity_available) || 0,
-            moq: Number(p.moq) || 1,
-            barcode_or_sku: p.barcode_or_sku,
-            is_hot: Boolean(p.is_hot),
-            moderation_status: p.status === 'suspended' ? ('suspended' as const) : ('active' as const),
-            images: p.images || [],
-            created_at: p.created_at || new Date().toISOString(),
-          }));
+      const [allCountRes, suspCountRes, prodRes] = await Promise.all([
+        fetch('/api/products?all=true&countOnly=true', { cache: 'no-store' }),
+        fetch('/api/products?all=true&status=suspended&countOnly=true', { cache: 'no-store' }),
+        tabToLoad === 'buy'
+          ? Promise.resolve(null)
+          : fetch(`/api/products?${params.toString()}`, { cache: 'no-store' }),
+      ]);
+
+      if (allCountRes.ok) {
+        const cData = await allCountRes.json();
+        if (typeof cData.totalCount === 'number') setServerTotalSellCount(cData.totalCount);
+      }
+      if (suspCountRes.ok) {
+        const sData = await suspCountRes.json();
+        if (typeof sData.totalCount === 'number') setServerSuspendedCount(sData.totalCount);
+      }
+
+      if (prodRes) {
+        if (prodRes.ok) {
+          const data = await prodRes.json();
+          if (typeof data.totalCount === 'number') {
+            setServerFilteredSellCount(data.totalCount);
+          }
+          if (Array.isArray(data.products)) {
+            dbItems = data.products.map((p: any) => ({
+              id: p.id,
+              type: 'SELL' as const,
+              company_id: p.company_id || p.company?.id || '',
+              company_name: p.company?.name || p.company?.company_name || 'Verified Supplier',
+              seller_email: p.company?.email || p.company?.contact_email || '',
+              contact_name: p.company?.contact_name || 'Trade Desk',
+              contact_phone: p.company?.phone || '',
+              title: p.title || 'Wholesale Lot',
+              brand: p.brand || 'Wholesale',
+              item_code: p.barcode_or_sku || (p.id ? p.id.slice(0, 8) : 'MDL-2026'),
+              category_slug: p.category_slug || (p.category?.name || 'electronics').toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+              category_name: p.category?.name || p.category_name || 'Wholesale Goods',
+              ean: (p.barcode_or_sku && p.barcode_or_sku !== '195949048735' && p.barcode_or_sku !== '8806095087286' && p.barcode_or_sku !== '—') ? p.barcode_or_sku : 'n/a',
+              condition: p.condition || 'New',
+              unit_price: Number(p.unit_price) || 0,
+              currency: '€',
+              location: p.location || 'DE',
+              quantity_available: Number(p.quantity_available) || 0,
+              moq: Number(p.moq) || 1,
+              barcode_or_sku: p.barcode_or_sku,
+              is_hot: Boolean(p.is_hot),
+              moderation_status: p.status === 'suspended' ? ('suspended' as const) : ('active' as const),
+              images: p.images || [],
+              created_at: p.created_at || new Date().toISOString(),
+            }));
+          }
+        } else {
+          hasError = true;
         }
-      } else {
-        hasError = true;
       }
     } catch {
       hasError = true;
@@ -158,10 +210,11 @@ export default function SiteAdminListingsPage() {
   };
 
   useEffect(() => {
-    loadData();
-    window.addEventListener('b2b_admin_update', loadData);
-    return () => window.removeEventListener('b2b_admin_update', loadData);
-  }, []);
+    loadData(currentPage, tabFilter, selectedCategory, debouncedSearch);
+    const onAdminUpdate = () => loadData(currentPage, tabFilter, selectedCategory, debouncedSearch);
+    window.addEventListener('b2b_admin_update', onAdminUpdate);
+    return () => window.removeEventListener('b2b_admin_update', onAdminUpdate);
+  }, [currentPage, tabFilter, selectedCategory, debouncedSearch]);
 
   const showNotice = (msg: string) => {
     setFeedback(msg);
@@ -223,11 +276,11 @@ export default function SiteAdminListingsPage() {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('b2b_admin_update'));
   };
 
-  // Compute counts
-  const totalCount = listings.length;
-  const sellCount = useMemo(() => listings.filter((l) => l.type === 'SELL').length, [listings]);
+  // Compute counts (authoritative server counts for SELL/Suspended + loaded BUY count)
+  const sellCount = serverTotalSellCount || listings.filter((l) => l.type === 'SELL').length;
   const buyCount = useMemo(() => listings.filter((l) => l.type === 'BUY').length, [listings]);
-  const suspendedCount = useMemo(() => listings.filter((l) => l.moderation_status === 'suspended').length, [listings]);
+  const suspendedCount = serverSuspendedCount || listings.filter((l) => l.moderation_status === 'suspended').length;
+  const totalCount = sellCount + buyCount;
 
   // Categories list
   const categoriesList = useMemo(() => {
@@ -269,8 +322,37 @@ export default function SiteAdminListingsPage() {
     });
   }, [listings, tabFilter, selectedCategory, searchQuery]);
 
+  // Paginate to max 20 rows per page
+  const filteredWtbCount = useMemo(
+    () => filteredListings.filter((l) => l.type === 'BUY').length,
+    [filteredListings]
+  );
+
+  const paginationTotal = useMemo(() => {
+    if (tabFilter === 'buy') return filteredListings.length;
+    if (tabFilter === 'sell' || tabFilter === 'suspended') return serverFilteredSellCount;
+    return serverFilteredSellCount + filteredWtbCount;
+  }, [tabFilter, filteredListings.length, serverFilteredSellCount, filteredWtbCount]);
+
+  const paginatedListings = useMemo(() => {
+    if (tabFilter === 'buy') {
+      const start = (currentPage - 1) * PAGE_SIZE;
+      return filteredListings.slice(start, start + PAGE_SIZE);
+    }
+    if (tabFilter === 'sell' || tabFilter === 'suspended') {
+      return filteredListings.filter((l) => l.type === 'SELL').slice(0, PAGE_SIZE);
+    }
+    // tabFilter === 'all'
+    if (currentPage === 1) {
+      return [...filteredListings]
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+        .slice(0, PAGE_SIZE);
+    }
+    return filteredListings.filter((l) => l.type === 'SELL').slice(0, PAGE_SIZE);
+  }, [tabFilter, filteredListings, currentPage]);
+
   // Selection Helpers
-  const allVisibleIds = useMemo(() => filteredListings.map((l) => l.id), [filteredListings]);
+  const allVisibleIds = useMemo(() => paginatedListings.map((l) => l.id), [paginatedListings]);
   const isAllVisibleSelected = allVisibleIds.length > 0 && allVisibleIds.every((id) => selectedIds.includes(id));
   const isSomeVisibleSelected = allVisibleIds.some((id) => selectedIds.includes(id)) && !isAllVisibleSelected;
 
@@ -593,7 +675,7 @@ export default function SiteAdminListingsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#F1F5F9] text-[13px]">
-              {filteredListings.length === 0 ? (
+              {paginatedListings.length === 0 ? (
                 <tr>
                   <td colSpan={13} className="py-12 text-center text-[#5B6B82]">
                     <Package className="w-10 h-10 mx-auto mb-2 text-slate-300" />
@@ -602,7 +684,7 @@ export default function SiteAdminListingsPage() {
                   </td>
                 </tr>
               ) : (
-                filteredListings.map((item, idx) => {
+                paginatedListings.map((item, idx) => {
                   const isSuspended = item.moderation_status === 'suspended';
                   const isBuy = item.type === 'BUY';
                   const isSelected = selectedIds.includes(item.id);
@@ -793,6 +875,13 @@ export default function SiteAdminListingsPage() {
             </tbody>
           </table>
         </div>
+        <PaginationBar
+          currentPage={currentPage}
+          totalItems={paginationTotal}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="listings"
+        />
       </div>
 
       {/* DOSSIER INSPECTION MODAL */}

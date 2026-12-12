@@ -139,9 +139,12 @@ export default function OverviewPage() {
 
       if (company.id) {
         try {
-          const res = await fetch(`/api/products?companyId=${encodeURIComponent(company.id)}`);
+          const res = await fetch(`/api/products?companyId=${encodeURIComponent(company.id)}&countOnly=true`);
           if (res.ok) {
             const data = await res.json();
+            if (data.success && typeof data.totalCount === 'number') {
+              return data.totalCount;
+            }
             if (data.success && Array.isArray(data.products)) {
               return data.products.length;
             }

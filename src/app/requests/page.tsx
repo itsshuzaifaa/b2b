@@ -16,6 +16,9 @@ import {
 import { WHOLESALE_CATEGORIES } from '@/lib/constants/wholesale-categories';
 import { isAccountDeleted } from '@/lib/admin/admin-store';
 import { PriceBadge } from '@/lib/utils/pricing';
+import { PaginationBar } from '@/components/ui/PaginationBar';
+
+const PAGE_SIZE = 20;
 
 function RequestsContent() {
   const router = useRouter();
@@ -24,6 +27,7 @@ function RequestsContent() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All categories');
+  const [currentPage, setCurrentPage] = useState(1);
   const [items, setItems] = useState<TradingBoardItem[]>([]);
 
   // Modals
@@ -147,6 +151,15 @@ function RequestsContent() {
       return true;
     });
   }, [items, selectedCategory, searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategory, searchQuery]);
+
+  const paginatedItems = useMemo(
+    () => filteredItems.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [filteredItems, currentPage]
+  );
 
   // Row click
   const handleRowClick = (item: TradingBoardItem) => {
@@ -383,7 +396,7 @@ function RequestsContent() {
                     </td>
                   </tr>
                 ) : (
-                  filteredItems.map((item, idx) => {
+                  paginatedItems.map((item, idx) => {
                     return (
                       <tr
                         key={item.id}
@@ -468,6 +481,13 @@ function RequestsContent() {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            currentPage={currentPage}
+            totalItems={filteredItems.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setCurrentPage}
+            itemLabel="requests"
+          />
         </div>
       )}
       </div>

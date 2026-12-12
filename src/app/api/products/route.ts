@@ -6,6 +6,7 @@ import type { Product } from '@/types/database';
 import { processMatchesForNewProduct } from '@/lib/matching/match-service';
 import { checkCombinedListingQuota } from '@/lib/listings/quota';
 import { enforceRateLimit } from '@/lib/rate-limit';
+import { quotePostgrestValue } from '@/lib/supabase/filter-utils';
 
 /**
  * GET /api/products
@@ -18,20 +19,12 @@ export async function GET(req: NextRequest) {
     const searchParams = req.nextUrl.searchParams;
     const productId = searchParams.get('id');
     const companyId = searchParams.get('companyId');
-    const categorySlug = searchParams.get('category');
-    const query = searchParams.get('q')?.toLowerCase();
+    const categorySlug = searchParams.get('category')?.trim();
+    const statusFilter = searchParams.get('status')?.trim().toLowerCase();
+    const countOnly = searchParams.get('countOnly') === 'true';
+    const rawQuery = searchParams.get('q')?.trim() || '';
 
     const admin = createAdminClient();
-
-    let dbQuery = admin
-      .from('products')
-      .select(`
-        *,
-        company:companies(id, company_name, tier, niches, created_at),
-        category:categories(id, name, slug)
-      `)
-      .neq('id', '00000000-0000-4000-a000-000000000001') // exclude system anchor product
-      .order('created_at', { ascending: false });
 
     const showAll = searchParams.get('all') === 'true' || searchParams.get('admin') === 'true';
 
@@ -40,48 +33,111 @@ export async function GET(req: NextRequest) {
       if (adminAuth.errorResponse) return adminAuth.errorResponse;
     }
 
-    if (productId) {
-      dbQuery = dbQuery.eq('id', productId);
+    let resolvedFilterCategoryId: string | null = null;
+    if (categorySlug && categorySlug.toLowerCase() !== 'all' && categorySlug.toLowerCase() !== 'all categories') {
+      const categories = await getCategoriesCached(admin);
+      const normCat = categorySlug.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+      const matched = categories.find(
+        (c: { id: string; slug: string }) =>
+          c.slug?.toLowerCase() === categorySlug.toLowerCase() ||
+          c.slug?.toLowerCase() === normCat ||
+          c.id === categorySlug
+      );
+      if (matched?.id) {
+        resolvedFilterCategoryId = matched.id;
+      }
     }
-    if (companyId) {
-      dbQuery = dbQuery.eq('company_id', companyId);
-    } else if (!productId && !showAll) {
-      dbQuery = dbQuery.eq('status', 'active');
+
+    const applyCommonFilters = (q: any) => {
+      let next = q.neq('id', '00000000-0000-4000-a000-000000000001');
+      if (productId) {
+        next = next.eq('id', productId);
+      }
+      if (companyId) {
+        next = next.eq('company_id', companyId);
+      }
+      if (statusFilter && ['active', 'suspended', 'inactive', 'sold_out', 'draft', 'unpublished'].includes(statusFilter)) {
+        next = next.eq('status', statusFilter);
+      } else if (!productId && !showAll && !companyId) {
+        next = next.eq('status', 'active');
+      }
+      if (resolvedFilterCategoryId) {
+        next = next.eq('category_id', resolvedFilterCategoryId);
+      }
+      if (rawQuery) {
+        const pattern = quotePostgrestValue(`%${rawQuery}%`);
+        next = next.or(`title.ilike.${pattern},barcode_or_sku.ilike.${pattern},description.ilike.${pattern}`);
+      }
+      return next;
+    };
+
+    if (countOnly) {
+      const countQuery = applyCommonFilters(
+        admin.from('products').select('id', { count: 'exact', head: true })
+      );
+      const { count, error: countErr } = await countQuery;
+      if (countErr) {
+        console.error('[GET PRODUCTS COUNT ERROR]', countErr.message);
+        return NextResponse.json({ success: false, error: 'Failed to count products' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        totalCount: count ?? 0,
+        products: [],
+      });
     }
 
     const pageParam = searchParams.get('page');
     const limitParam = searchParams.get('limit');
-    const parsedLimit = limitParam ? Math.min(Math.max(1, parseInt(limitParam, 10) || 50), 200) : 0;
+    const hasPagination = Boolean(pageParam || limitParam);
+    const parsedLimit = limitParam
+      ? Math.min(Math.max(1, parseInt(limitParam, 10) || 20), 100)
+      : pageParam
+      ? 20
+      : 0;
     const parsedPage = pageParam ? Math.max(1, parseInt(pageParam, 10) || 1) : 1;
 
     let rows: any[] = [];
-    if (parsedLimit > 0) {
+    let totalCount: number | null = null;
+
+    if (hasPagination && parsedLimit > 0) {
       const from = (parsedPage - 1) * parsedLimit;
       const to = from + parsedLimit - 1;
-      const { data, error } = await dbQuery.range(from, to);
+      const dbQuery = applyCommonFilters(
+        admin
+          .from('products')
+          .select(
+            `
+            *,
+            company:companies(id, company_name, tier, niches, created_at),
+            category:categories(id, name, slug)
+          `,
+            { count: 'exact' }
+          )
+          .order('created_at', { ascending: false })
+      );
+      const { data, count, error } = await dbQuery.range(from, to);
       if (error) {
         console.error('[GET PRODUCTS ERROR]', error.message);
         return NextResponse.json({ success: false, error: 'Failed to fetch products' }, { status: 500 });
       }
       rows = data || [];
+      totalCount = count ?? rows.length;
     } else {
       rows = await fetchAllRows<any>((from, to) => {
-        let pageQ = admin
-          .from('products')
-          .select(`
-            *,
-            company:companies(id, company_name, tier, niches, created_at),
-            category:categories(id, name, slug)
-          `)
-          .neq('id', '00000000-0000-4000-a000-000000000001')
-          .order('created_at', { ascending: false });
-
-        if (productId) pageQ = pageQ.eq('id', productId);
-        if (companyId) pageQ = pageQ.eq('company_id', companyId);
-        else if (!productId && !showAll) pageQ = pageQ.eq('status', 'active');
-
+        const pageQ = applyCommonFilters(
+          admin
+            .from('products')
+            .select(`
+              *,
+              company:companies(id, company_name, tier, niches, created_at),
+              category:categories(id, name, slug)
+            `)
+            .order('created_at', { ascending: false })
+        );
         return pageQ.range(from, to);
       });
+      totalCount = rows.length;
     }
 
     const products: Product[] = (rows || []).map((row: any) => ({
@@ -116,6 +172,10 @@ export async function GET(req: NextRequest) {
       success: true,
       product: products[0] || null,
       products,
+      totalCount: totalCount ?? products.length,
+      page: parsedPage,
+      limit: parsedLimit || products.length,
+      totalPages: parsedLimit > 0 ? Math.max(1, Math.ceil((totalCount ?? products.length) / parsedLimit)) : 1,
     });
   } catch (err) {
     console.error('[GET PRODUCTS EXCEPTION]', err);

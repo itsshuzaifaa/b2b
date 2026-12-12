@@ -37,6 +37,9 @@ import {
 import { WHOLESALE_CATEGORIES } from '@/lib/constants/wholesale-categories';
 import { isAccountDeleted } from '@/lib/admin/admin-store';
 import { AnimatedNumber } from '@/components/ui/AnimatedNumber';
+import { PaginationBar } from '@/components/ui/PaginationBar';
+
+const PAGE_SIZE = 20;
 
 function DashboardRequestsContent() {
   const { company, role } = useAuth();
@@ -181,6 +184,8 @@ function DashboardRequestsContent() {
   }, [company?.id, company?.email]);
 
   // Filtered Global Board Items
+  const [currentPage, setCurrentPage] = useState(1);
+
   const filteredBoardItems = useMemo(() => {
     return globalWtbItems.filter((item) => {
       if (selectedCategory !== 'All categories' && item.category !== selectedCategory) return false;
@@ -198,6 +203,15 @@ function DashboardRequestsContent() {
   }, [globalWtbItems, selectedCategory, boardSearch]);
 
   // Filtered My Requests
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [selectedCategory, boardSearch]);
+
+  const paginatedBoardItems = useMemo(
+    () => filteredBoardItems.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [filteredBoardItems, currentPage]
+  );
+
   const filteredMyRequests = useMemo(() => {
     return myWtbList.filter((req) => {
       const q = mySearchFilter.toLowerCase().trim();
@@ -368,7 +382,7 @@ function DashboardRequestsContent() {
                       </td>
                     </tr>
                   ) : (
-                    filteredBoardItems.map((item, idx) => (
+                    paginatedBoardItems.map((item, idx) => (
                       <tr
                         key={item.id}
                         onClick={() => setSelectedDetailItem(item)}
@@ -452,6 +466,13 @@ function DashboardRequestsContent() {
               </table>
             )}
           </div>
+          <PaginationBar
+            currentPage={currentPage}
+            totalItems={filteredBoardItems.length}
+            pageSize={PAGE_SIZE}
+            onPageChange={setCurrentPage}
+            itemLabel="requests"
+          />
         </div>
       )}
 

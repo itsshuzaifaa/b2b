@@ -143,7 +143,7 @@ export function LiveTradingBoard() {
       // 4. Supabase live products (WTS)
       let liveProducts: TradingBoardItem[] = [];
       try {
-        const prodRes = await fetch('/api/products', { cache: 'no-store' });
+        const prodRes = await fetch('/api/products?page=1&limit=20', { cache: 'no-store' });
         if (prodRes.ok) {
           const prodData = await prodRes.json();
           if (prodData.success && Array.isArray(prodData.products)) {

@@ -57,7 +57,7 @@ export default function SiteAdminOverviewPage() {
         fetch('/api/admin/accounts', { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } }),
         fetch('/api/admin/payments', { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } }),
         fetch('/api/admin/queries', { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } }),
-        fetch('/api/products?all=true', { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } }),
+        fetch('/api/products?all=true&countOnly=true', { cache: 'no-store', headers: { 'Cache-Control': 'no-cache' } }),
       ]);
 
       let hasError = false;
@@ -83,7 +83,9 @@ export default function SiteAdminOverviewPage() {
       if (prodRes.status === 'fulfilled' && prodRes.value.ok) {
         try {
           const prodData = await prodRes.value.json();
-          if (Array.isArray(prodData.products)) {
+          if (typeof prodData.totalCount === 'number') {
+            setListingsCount(prodData.totalCount);
+          } else if (Array.isArray(prodData.products)) {
             setListingsCount(prodData.products.length);
           }
         } catch {

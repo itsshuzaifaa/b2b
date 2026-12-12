@@ -17,6 +17,9 @@ import { WHOLESALE_CATEGORIES } from '@/lib/constants/wholesale-categories';
 import { isAccountDeleted } from '@/lib/admin/admin-store';
 import { PriceBadge } from '@/lib/utils/pricing';
 import { AnimatedNumber } from '@/components/ui/AnimatedNumber';
+import { PaginationBar } from '@/components/ui/PaginationBar';
+
+const PAGE_SIZE = 20;
 
 function MarketplaceContent() {
   const router = useRouter();
@@ -37,7 +40,11 @@ function MarketplaceContent() {
   );
 
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [selectedCategory, setSelectedCategory] = useState('All categories');
+  const [currentPage, setCurrentPage] = useState(1);
+  const [serverSellCount, setServerSellCount] = useState(0);
+  const [serverFilteredSellCount, setServerFilteredSellCount] = useState(0);
   const [items, setItems] = useState<TradingBoardItem[]>(ALL_TRADING_BOARD_ITEMS);
 
   // Modals
@@ -45,8 +52,22 @@ function MarketplaceContent() {
   const [authGateOpen, setAuthGateOpen] = useState(false);
   const [createWtbOpen, setCreateWtbOpen] = useState(false);
 
-  // Load items + local user listings + local user WTBs + live database products & WTBs
-  const refreshItems = async () => {
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery.trim()), 250);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, selectedCategory, debouncedSearch]);
+
+  // Load items + local user listings + local user WTBs + paginated database products (max 20) & WTBs
+  const refreshItems = async (
+    pageToLoad = currentPage,
+    tabToLoad = activeTab,
+    catToLoad = selectedCategory,
+    qToLoad = debouncedSearch
+  ) => {
     try {
       localStorage.removeItem('b2b_seller_listings_real_v2');
       localStorage.removeItem('b2b_seller_listings_v1');
@@ -100,12 +121,33 @@ function MarketplaceContent() {
           }))
         : [];
 
-      // 3. Supabase live products (WTS)
+      // 3. Supabase live products (WTS) — paginated 20 per page + countOnly for tab badge
       let liveProducts: TradingBoardItem[] = [];
       try {
-        const prodRes = await fetch('/api/products', { cache: 'no-store' });
-        if (prodRes.ok) {
+        const params = new URLSearchParams({
+          page: String(pageToLoad),
+          limit: String(PAGE_SIZE),
+        });
+        if (catToLoad && catToLoad !== 'All categories') params.set('category', catToLoad);
+        if (qToLoad) params.set('q', qToLoad);
+
+        const [countRes, prodRes] = await Promise.all([
+          fetch('/api/products?countOnly=true', { cache: 'no-store' }),
+          tabToLoad === 'BUY'
+            ? Promise.resolve(null)
+            : fetch(`/api/products?${params.toString()}`, { cache: 'no-store' }),
+        ]);
+
+        if (countRes.ok) {
+          const countData = await countRes.json();
+          if (typeof countData.totalCount === 'number') setServerSellCount(countData.totalCount);
+        }
+
+        if (prodRes && prodRes.ok) {
           const prodData = await prodRes.json();
+          if (typeof prodData.totalCount === 'number') {
+            setServerFilteredSellCount(prodData.totalCount);
+          }
           if (prodData.success && Array.isArray(prodData.products)) {
             liveProducts = prodData.products.map((p: any) => ({
               id: p.id,
@@ -190,12 +232,15 @@ function MarketplaceContent() {
     }
   };
 
-  useTradingBoardSync(refreshItems, [company]);
+  useTradingBoardSync(
+    () => refreshItems(currentPage, activeTab, selectedCategory, debouncedSearch),
+    [company, currentPage, activeTab, selectedCategory, debouncedSearch]
+  );
 
   // Compute counts
-  const totalCount = items.length;
   const buyCount = useMemo(() => items.filter((i) => i.type === 'BUY').length, [items]);
-  const sellCount = useMemo(() => items.filter((i) => i.type === 'SELL').length, [items]);
+  const sellCount = serverSellCount || items.filter((i) => i.type === 'SELL').length;
+  const totalCount = buyCount + sellCount;
 
   // Categories list
   const categoriesList = useMemo(() => {
@@ -226,6 +271,31 @@ function MarketplaceContent() {
       return true;
     });
   }, [items, activeTab, selectedCategory, searchQuery]);
+
+  const filteredBuyCount = useMemo(
+    () => filteredItems.filter((i) => i.type === 'BUY').length,
+    [filteredItems]
+  );
+
+  const paginationTotal = useMemo(() => {
+    if (activeTab === 'BUY') return filteredItems.length;
+    if (activeTab === 'SELL') return serverFilteredSellCount;
+    return serverFilteredSellCount + filteredBuyCount;
+  }, [activeTab, filteredItems.length, serverFilteredSellCount, filteredBuyCount]);
+
+  const paginatedItems = useMemo(() => {
+    if (activeTab === 'BUY') {
+      const start = (currentPage - 1) * PAGE_SIZE;
+      return filteredItems.slice(start, start + PAGE_SIZE);
+    }
+    if (activeTab === 'SELL') {
+      return filteredItems.filter((i) => i.type === 'SELL').slice(0, PAGE_SIZE);
+    }
+    if (currentPage === 1) {
+      return filteredItems.slice(0, PAGE_SIZE);
+    }
+    return filteredItems.filter((i) => i.type === 'SELL').slice(0, PAGE_SIZE);
+  }, [activeTab, filteredItems, currentPage]);
 
   // Row click
   const handleRowClick = (item: TradingBoardItem) => {
@@ -463,14 +533,14 @@ function MarketplaceContent() {
                 </tr>
               </thead>
               <tbody>
-                {filteredItems.length === 0 ? (
+                {paginatedItems.length === 0 ? (
                   <tr>
                     <td colSpan={11} className="py-12 text-center text-[#64748B] text-[14px]">
                       No trading board listings match your search criteria.
                     </td>
                   </tr>
                 ) : (
-                  filteredItems.map((item, idx) => {
+                  paginatedItems.map((item, idx) => {
                     const isBuy = item.type === 'BUY';
                     return (
                       <tr
@@ -564,6 +634,13 @@ function MarketplaceContent() {
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            currentPage={currentPage}
+            totalItems={paginationTotal}
+            pageSize={PAGE_SIZE}
+            onPageChange={setCurrentPage}
+            itemLabel="listings"
+          />
         </div>
         )}
       </div>

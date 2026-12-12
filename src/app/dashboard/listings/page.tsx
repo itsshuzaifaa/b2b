@@ -8,6 +8,9 @@ import { CreateWtbModal } from '@/components/modals/CreateWtbModal';
 import { ListingFormModal } from '@/components/modals/ListingFormModal';
 import { isAccountDeleted } from '@/lib/admin/admin-store';
 import { AnimatedNumber } from '@/components/ui/AnimatedNumber';
+import { PaginationBar } from '@/components/ui/PaginationBar';
+
+const PAGE_SIZE = 20;
 import { WHOLESALE_CATEGORIES } from '@/lib/constants/wholesale-categories';
 import { WHOLESALE_CONDITIONS, WholesaleCondition } from '@/lib/constants/conditions';
 import { TRADING_HUB_LOCATIONS } from '@/lib/constants/locations';
@@ -126,6 +129,7 @@ export default function ListingsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeTab, setActiveTab] = useState<'All' | 'Matched' | 'Active' | 'Hot' | 'Drafts' | 'Unpublished'>('All');
   const [lotTypeFilter, setLotTypeFilter] = useState<'ALL' | 'WTS' | 'WTB'>('ALL');
+  const [currentPage, setCurrentPage] = useState(1);
   const [isTradeModalOpen, setIsTradeModalOpen] = useState(false);
   const [tradeModalMode, setTradeModalMode] = useState<'WTB' | 'WTS'>('WTB');
   const [selectedUnpublishedIds, setSelectedUnpublishedIds] = useState<string[]>([]);
@@ -745,6 +749,15 @@ export default function ListingsPage() {
     return item.status !== 'Unpublished';
   });
 
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [activeTab, lotTypeFilter, searchQuery]);
+
+  const paginatedListings = filteredListings.slice(
+    (currentPage - 1) * PAGE_SIZE,
+    currentPage * PAGE_SIZE
+  );
+
   return (
     <>
       {/* Top Header */}
@@ -1134,7 +1147,7 @@ export default function ListingsPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredListings.map((item) => {
+                  paginatedListings.map((item) => {
                     const recovery = getListingRecoveryExpiry(item);
                     const isSelected = selectedUnpublishedIds.includes(item.id);
 
@@ -1275,7 +1288,7 @@ export default function ListingsPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredListings.map((item) => (
+                  paginatedListings.map((item) => (
                     <tr key={item.id} className="hover:bg-[#F8FAFC]/80 transition group">
                       <td className="py-3.5 px-5 whitespace-nowrap">
                         <span className={`px-2 py-0.5 rounded-full text-[10.5px] font-black border ${
@@ -1451,6 +1464,13 @@ export default function ListingsPage() {
             </table>
           )}
         </div>
+        <PaginationBar
+          currentPage={currentPage}
+          totalItems={filteredListings.length}
+          pageSize={PAGE_SIZE}
+          onPageChange={setCurrentPage}
+          itemLabel="listings"
+        />
       </div>
 
       {/* 2-STEP POPUP MODAL (OPTIMIZED STANDALONE COMPONENT FOR ULTRA-SMOOTH 60FPS TYPING) */}
