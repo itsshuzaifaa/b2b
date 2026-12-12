@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { fetchAllRows } from '@/lib/supabase/paginate';
 import { requireApprovedUser } from '@/lib/auth/guards';
+import { enforceRateLimit } from '@/lib/rate-limit';
 import {
   areItemsMatching,
   normalizeBarcode,
@@ -36,15 +37,25 @@ export async function GET(req: NextRequest) {
     const filterType = searchParams.get('type'); // 'exact_barcode' | 'title_keyword' | null
     const filterPair = searchParams.get('pair'); // pairKey filter
 
-    // 1. Fetch active products & open WTBs in parallel (paginated past Supabase's 1,000-row cap)
-    const [products, wtbs] = await Promise.all([
+    const [products, wtbs, unlockRows] = await Promise.all([
       fetchAllRows<any>((from, to) =>
         admin.from('products').select('*, company:companies(*)').eq('status', 'active').range(from, to)
       ).catch(() => []),
       fetchAllRows<any>((from, to) =>
         admin.from('wtb_requests').select('*').eq('status', 'open').range(from, to)
       ).catch(() => []),
+      !auth.isAdmin && callerCompanyId
+        ? (admin.from('contact_unlocks') as any)
+            .select('target_id')
+            .eq('company_id', callerCompanyId)
+            .then((res: any) => (res?.error ? [] : res?.data || []))
+            .catch(() => [])
+        : Promise.resolve([]),
     ]);
+
+    const unlockedTargetIds = new Set<string>(
+      Array.isArray(unlockRows) ? unlockRows.map((r: any) => String(r.target_id)) : []
+    );
 
     if (!products.length || !wtbs.length) {
       return NextResponse.json({
@@ -130,9 +141,9 @@ export async function GET(req: NextRequest) {
         const existingPair = pairMap.get(pairKey) || {
           pairKey,
           buyerCompanyName: buyerName,
-          buyerEmail: wtb.buyer_email,
+          buyerEmail: auth.isAdmin ? wtb.buyer_email : '',
           sellerCompanyName: sellerName,
-          sellerEmail: prod.company?.email || prodSellerEmail,
+          sellerEmail: auth.isAdmin ? (prod.company?.email || prodSellerEmail) : '',
           sellerCompanyId: prod.company_id,
           buyerCompanyId: wtb.buyer_company_id || wtb.buyer_user_id,
           totalMatches: 0,
@@ -154,8 +165,15 @@ export async function GET(req: NextRequest) {
           return;
         }
 
+        const matchId = `match-${prod.id.slice(0, 8)}-${wtb.id.slice(0, 8)}`;
+        const isUnlocked =
+          auth.isAdmin ||
+          unlockedTargetIds.has(matchId) ||
+          unlockedTargetIds.has(prod.id) ||
+          unlockedTargetIds.has(wtb.id);
+
         matches.push({
-          id: `match-${prod.id.slice(0, 8)}-${wtb.id.slice(0, 8)}`,
+          id: matchId,
           matchType: evalResult.matchType,
           triggerDirection: 'wts_created',
           confidence: evalResult.confidence,
@@ -168,8 +186,8 @@ export async function GET(req: NextRequest) {
           wtbTargetQuantity: Number(wtb.target_quantity) || 1,
           buyerCompanyId: wtb.buyer_company_id || wtb.buyer_user_id,
           buyerCompanyName: buyerName,
-          buyerEmail: wtb.buyer_email,
-          buyerPhone: wtb.buyer_phone,
+          buyerEmail: isUnlocked ? wtb.buyer_email : null,
+          buyerPhone: isUnlocked ? wtb.buyer_phone : null,
 
           wtsProductId: prod.id,
           wtsTitle: prod.title,
@@ -180,8 +198,8 @@ export async function GET(req: NextRequest) {
           wtsLocation: 'EU Central Depot',
           sellerCompanyId: prod.company_id,
           sellerCompanyName: sellerName,
-          sellerEmail: prod.company?.email || prod.company?.contact_email || null,
-          sellerPhone: prod.company?.phone || null,
+          sellerEmail: isUnlocked ? (prod.company?.email || prod.company?.contact_email || null) : null,
+          sellerPhone: isUnlocked ? (prod.company?.phone || null) : null,
 
           readByBuyer: false,
           readBySeller: false,
@@ -228,7 +246,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     console.error('[GET MATCHES ERROR]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to fetch matches' },
+      { success: false, error: 'Failed to fetch matches' },
       { status: 500 }
     );
   }
@@ -245,6 +263,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const auth = await requireApprovedUser();
   if (auth.errorResponse) return auth.errorResponse;
+
+  const rateLimitRes = await enforceRateLimit(req, 'matches', auth.company?.id || auth.user.id);
+  if (rateLimitRes) return rateLimitRes;
 
   try {
     const body = await req.json();
@@ -280,7 +301,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[POST MATCHES ERROR]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to process match action' },
+      { success: false, error: 'Failed to process match action' },
       { status: 500 }
     );
   }

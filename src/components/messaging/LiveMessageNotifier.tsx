@@ -38,6 +38,9 @@ function playNotificationChime() {
 
     osc.start();
     osc.stop(ctx.currentTime + 0.4);
+    osc.onended = () => {
+      void ctx.close().catch(() => {});
+    };
   } catch {
     // Audio autoplay blocked or unsupported
   }

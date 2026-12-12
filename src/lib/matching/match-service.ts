@@ -60,21 +60,23 @@ export function queueConsolidatedMatchEmail(
 }
 
 export async function flushRecipientMatchEmail(emailKey: string): Promise<void> {
-  const pending = pendingMatchQueue.get(emailKey);
+  const normalizedKey = emailKey.toLowerCase().trim();
+  const pending = pendingMatchQueue.get(normalizedKey);
   if (!pending) return;
-  pendingMatchQueue.delete(emailKey);
+  pendingMatchQueue.delete(normalizedKey);
+  clearTimeout(pending.timer);
 
   if (pending.items.length === 0) return;
 
   try {
-    await sendConsolidatedMatchEmail(emailKey, {
+    await sendConsolidatedMatchEmail(normalizedKey, {
       recipientType: pending.recipientType,
       recipientName: pending.recipientName,
       items: pending.items,
       actionUrl: '',
     });
   } catch (err) {
-    console.error(`[MATCH EMAIL FLUSH ERROR for ${emailKey}]`, err);
+    console.error(`[MATCH EMAIL FLUSH ERROR for ${normalizedKey}]`, err);
   }
 }
 
@@ -128,13 +130,17 @@ export async function processMatchesForNewProduct(newProduct: {
       }
     }
 
-    // 2. Fetch all open WTB requests
-    const { data: openWtbs, error: wtbErr } = await admin
-      .from('wtb_requests')
-      .select('*')
-      .eq('status', 'open');
+    // 2. Fetch all open WTB requests (paginated past Supabase's 1,000-row cap)
+    const openWtbs = await fetchAllRows<any>((from, to) =>
+      admin
+        .from('wtb_requests')
+        .select('*')
+        .eq('status', 'open')
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
-    if (wtbErr || !openWtbs || openWtbs.length === 0) {
+    if (!openWtbs || openWtbs.length === 0) {
       return [];
     }
 
@@ -205,10 +211,11 @@ export async function processMatchesForNewProduct(newProduct: {
         // A. Accumulate for the buyer (grouped by buyer email)
         if (wtb.buyer_email) {
           const bEmail = wtb.buyer_email.toLowerCase().trim();
-          const existing = buyerMatchesMap.get(bEmail) || {
-            buyerName: wtb.buyer_name || wtb.buyer_company || 'Wholesale Buyer',
-            items: [],
-          };
+          const existing: { buyerName: string; items: MatchedStockItem[] } =
+            buyerMatchesMap.get(bEmail) || {
+              buyerName: wtb.buyer_name || wtb.buyer_company || 'Wholesale Buyer',
+              items: [],
+            };
           if (!existing.items.some((it) => it.name === newProduct.title && it.barcodeOrSku === (newProduct.barcode_or_sku || wtb.barcode_or_sku))) {
             existing.items.push({
               name: newProduct.title,
@@ -267,13 +274,21 @@ export async function processMatchesForNewProduct(newProduct: {
     }
 
     // 4. Dispatch EXACTLY ONE consolidated email per matching buyer
+    const queuedRecipients: string[] = [];
     for (const [buyerEmail, { buyerName, items }] of buyerMatchesMap) {
       queueConsolidatedMatchEmail(buyerEmail, 'buyer', buyerName, items);
+      queuedRecipients.push(buyerEmail);
     }
 
     // 5. Dispatch EXACTLY ONE consolidated email to the seller
     if (sellerEmail && sellerItems.length > 0) {
       queueConsolidatedMatchEmail(sellerEmail, 'seller', sellerName, sellerItems);
+      queuedRecipients.push(sellerEmail);
+    }
+
+    // Flush queued notifications for this single-item flow so serverless runtimes don't drop timers
+    if (queuedRecipients.length > 0) {
+      await Promise.all(queuedRecipients.map((email) => flushRecipientMatchEmail(email)));
     }
 
     return matches;
@@ -307,13 +322,17 @@ export async function processMatchesForNewWtb(newWtb: {
   try {
     const admin = createAdminClient();
 
-    // 1. Fetch active products with company info
-    const { data: activeProducts, error: prodErr } = await admin
-      .from('products')
-      .select('*, company:companies(*)')
-      .eq('status', 'active');
+    // 1. Fetch active products with company info (paginated past Supabase's 1,000-row cap)
+    const activeProducts = await fetchAllRows<any>((from, to) =>
+      admin
+        .from('products')
+        .select('*, company:companies(*)')
+        .eq('status', 'active')
+        .order('id', { ascending: true })
+        .range(from, to)
+    );
 
-    if (prodErr || !activeProducts || activeProducts.length === 0) {
+    if (!activeProducts || activeProducts.length === 0) {
       return [];
     }
 
@@ -400,10 +419,11 @@ export async function processMatchesForNewWtb(newWtb: {
         const sEmail = (prod.company?.email || prod.company?.contact_email || '').toLowerCase().trim();
         if (sEmail) {
           const sName = prod.company?.company_name || prod.company?.name || 'Verified Supplier';
-          const existing = sellerMatchesMap.get(sEmail) || {
-            sellerName: prod.company?.contact_name || sName,
-            items: [],
-          };
+          const existing: { sellerName: string; items: MatchedStockItem[] } =
+            sellerMatchesMap.get(sEmail) || {
+              sellerName: prod.company?.contact_name || sName,
+              items: [],
+            };
           if (!existing.items.some((it) => it.name === newWtb.product_name && it.barcodeOrSku === (prod.barcode_or_sku || newWtb.barcode_or_sku))) {
             existing.items.push({
               name: newWtb.product_name,
@@ -449,6 +469,7 @@ export async function processMatchesForNewWtb(newWtb: {
     }
 
     // 2. Dispatch ONE consolidated email to buyer with all matching stock lots
+    const queuedRecipients: string[] = [];
     if (newWtb.buyer_email && buyerItems.length > 0) {
       queueConsolidatedMatchEmail(
         newWtb.buyer_email,
@@ -456,11 +477,18 @@ export async function processMatchesForNewWtb(newWtb: {
         newWtb.buyer_name || newWtb.buyer_company || 'Wholesale Buyer',
         buyerItems
       );
+      queuedRecipients.push(newWtb.buyer_email);
     }
 
     // 3. Dispatch ONE consolidated email to each matching seller
     for (const [sellerEmail, { sellerName, items }] of sellerMatchesMap) {
       queueConsolidatedMatchEmail(sellerEmail, 'seller', sellerName, items);
+      queuedRecipients.push(sellerEmail);
+    }
+
+    // Flush queued notifications for this single-item flow so serverless runtimes don't drop timers
+    if (queuedRecipients.length > 0) {
+      await Promise.all(queuedRecipients.map((email) => flushRecipientMatchEmail(email)));
     }
 
     return matches;
@@ -498,7 +526,12 @@ export async function processBatchMatchesForProducts(
 
     // 1. Fetch all open WTB requests ONCE (paginated past 1,000-row cap)
     const openWtbs = await fetchAllRows<any>((from, to) =>
-      admin.from('wtb_requests').select('*').eq('status', 'open').range(from, to)
+      admin
+        .from('wtb_requests')
+        .select('*')
+        .eq('status', 'open')
+        .order('id', { ascending: true })
+        .range(from, to)
     );
 
     if (!openWtbs || openWtbs.length === 0) {
@@ -720,7 +753,12 @@ export async function processBatchMatchesForWtbs(
 
     // 1. Fetch all active products ONCE (paginated past 1,000-row cap)
     const activeProducts = await fetchAllRows<any>((from, to) =>
-      admin.from('products').select('*, company:companies(*)').eq('status', 'active').range(from, to)
+      admin
+        .from('products')
+        .select('*, company:companies(*)')
+        .eq('status', 'active')
+        .order('id', { ascending: true })
+        .range(from, to)
     );
 
     if (!activeProducts || activeProducts.length === 0) {

@@ -1,5 +1,6 @@
 import { Resend } from 'resend';
 import { createAdminClient } from '@/lib/supabase/server';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import {
   newInquiryEmail,
   nicheWtbAlertEmail,
@@ -481,9 +482,15 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
 
   for (const item of queueItems as unknown as QueueItemWithRelations[]) {
     const { id, wtb_request, seller_company } = item;
+    const rawSellerEmail = (
+      (seller_company as unknown as { contact_email?: string | null; email?: string | null })?.contact_email ||
+      seller_company?.email ||
+      ''
+    ).trim();
+    const isValidEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawSellerEmail);
 
-    if (!wtb_request || !seller_company || !seller_company.email) {
-      const errorMsg = 'Missing related WTB request, seller company, or seller email';
+    if (!wtb_request || !seller_company || !isValidEmail) {
+      const errorMsg = 'Missing related WTB request, seller company, or valid seller contact email';
       await adminClient
         .from('wtb_notifications_queue')
         .update({
@@ -497,9 +504,14 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
       continue;
     }
 
-    const emailKey = seller_company.email.toLowerCase().trim();
+    const emailKey = rawSellerEmail.toLowerCase();
+    const companyRecord = seller_company as unknown as {
+      company_name?: string | null;
+      contact_name?: string | null;
+      name?: string | null;
+    };
     const existing = sellerGroups.get(emailKey) || {
-      sellerName: seller_company.contact_name || seller_company.name || 'Verified Supplier',
+      sellerName: companyRecord.company_name || companyRecord.contact_name || companyRecord.name || 'Verified Supplier',
       items: [],
     };
     existing.items.push({ queueId: id, item });
@@ -735,15 +747,16 @@ export async function processInactivityReminders(
     const baseUrl = await getDynamicAppUrl();
     const loginActionUrl = `${baseUrl}/login?redirect=${encodeURIComponent('/dashboard')}`;
 
-    // 1. Fetch companies
+    // 1. Fetch companies (paginated past 1,000-row cap)
     let companies: any[] = [];
     try {
-      const { data: compData, error: compErr } = await admin
-        .from('companies')
-        .select('*');
-      if (!compErr && Array.isArray(compData)) {
-        companies = compData;
-      }
+      companies = await fetchAllRows<any>((from, to) =>
+        admin
+          .from('companies')
+          .select('id, user_id, company_name, contact_name, contact_email, role, approval_status, last_active_at, last_inactivity_reminder_at, created_at')
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
     } catch (e) {
       console.warn('[INACTIVITY SCANNER] Could not fetch companies from DB:', e);
     }
@@ -762,41 +775,45 @@ export async function processInactivityReminders(
       console.warn('[INACTIVITY SCANNER] Could not fetch auth users:', e);
     }
 
-    // 3. Fetch active WTB requests
+    // 3. Fetch active WTB requests (paginated)
     const wtbCountsByEmail = new Map<string, number>();
     const wtbCountsByCompanyId = new Map<string, number>();
     try {
-      const { data: wtbs } = await admin
-        .from('wtb_requests')
-        .select('id, buyer_email, buyer_company_id, status')
-        .eq('status', 'open');
-      if (Array.isArray(wtbs)) {
-        wtbs.forEach((w: any) => {
-          if (w.buyer_email) {
-            const em = String(w.buyer_email).toLowerCase().trim();
-            wtbCountsByEmail.set(em, (wtbCountsByEmail.get(em) || 0) + 1);
-          }
-          if (w.buyer_company_id) {
-            wtbCountsByCompanyId.set(w.buyer_company_id, (wtbCountsByCompanyId.get(w.buyer_company_id) || 0) + 1);
-          }
-        });
-      }
+      const wtbs = await fetchAllRows<any>((from, to) =>
+        admin
+          .from('wtb_requests')
+          .select('id, buyer_email, buyer_company_id, status')
+          .eq('status', 'open')
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+      wtbs.forEach((w: any) => {
+        if (w.buyer_email) {
+          const em = String(w.buyer_email).toLowerCase().trim();
+          wtbCountsByEmail.set(em, (wtbCountsByEmail.get(em) || 0) + 1);
+        }
+        if (w.buyer_company_id) {
+          wtbCountsByCompanyId.set(w.buyer_company_id, (wtbCountsByCompanyId.get(w.buyer_company_id) || 0) + 1);
+        }
+      });
     } catch {}
 
-    // 4. Fetch active WTS listings (products)
+    // 4. Fetch active WTS listings (products) (paginated)
     const wtsCountsByCompanyId = new Map<string, number>();
     try {
-      const { data: prods } = await admin
-        .from('products')
-        .select('id, company_id, status')
-        .in('status', ['active', 'Hot'] as any);
-      if (Array.isArray(prods)) {
-        prods.forEach((p: any) => {
-          if (p.company_id) {
-            wtsCountsByCompanyId.set(p.company_id, (wtsCountsByCompanyId.get(p.company_id) || 0) + 1);
-          }
-        });
-      }
+      const prods = await fetchAllRows<any>((from, to) =>
+        admin
+          .from('products')
+          .select('id, company_id, status')
+          .in('status', ['active', 'Hot'] as any)
+          .order('id', { ascending: true })
+          .range(from, to)
+      );
+      prods.forEach((p: any) => {
+        if (p.company_id) {
+          wtsCountsByCompanyId.set(p.company_id, (wtsCountsByCompanyId.get(p.company_id) || 0) + 1);
+        }
+      });
     } catch {}
 
     // Combine accounts (map by normalized email)

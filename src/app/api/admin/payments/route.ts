@@ -20,7 +20,7 @@ export interface AdminPaymentRecord {
 }
 
 export async function GET() {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin('payments.view');
   if (auth.errorResponse) return auth.errorResponse;
 
   try {

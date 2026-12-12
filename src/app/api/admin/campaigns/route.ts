@@ -37,7 +37,7 @@ export async function GET() {
   } catch (err) {
     console.error('Error in /api/admin/campaigns:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to retrieve campaign leads' },
+      { error: 'Failed to retrieve campaign leads' },
       { status: 500 }
     );
   }
@@ -73,8 +73,9 @@ export async function POST(request: NextRequest) {
       lead,
     });
   } catch (err) {
+    console.error('Error in /api/admin/campaigns POST:', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to save lead' },
+      { error: 'Failed to save lead' },
       { status: 500 }
     );
   }

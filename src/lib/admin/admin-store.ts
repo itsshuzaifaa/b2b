@@ -122,15 +122,35 @@ function broadcastAdminUpdate() {
 // ==========================================
 // 1. ACCOUNTS MANAGEMENT
 // ==========================================
+let cachedAdminAccounts: AdminClientAccount[] = [];
+let cachedCustomerQueries: CustomerQuery[] = [];
+
 export function getAdminAccounts(): AdminClientAccount[] {
-  return [];
+  return cachedAdminAccounts;
 }
 
-export function saveAdminAccounts(_accounts: AdminClientAccount[]) {
-  // No-op: Accounts are managed authoritatively via PostgreSQL public.companies and auth.users
+export function saveAdminAccounts(accounts: AdminClientAccount[]) {
+  cachedAdminAccounts = Array.isArray(accounts) ? accounts : [];
   if (typeof window !== 'undefined') {
     broadcastAdminUpdate();
   }
+}
+
+/**
+ * Authoritative database-backed loader for admin accounts.
+ * Surfaces HTTP/database errors rather than returning fake empty arrays.
+ */
+export async function fetchAdminAccounts(): Promise<AdminClientAccount[]> {
+  const res = await fetch('/api/admin/accounts', { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch admin accounts (HTTP ${res.status}).`);
+  }
+  const data = await res.json();
+  if (!Array.isArray(data?.accounts)) {
+    throw new Error('Invalid response format from /api/admin/accounts.');
+  }
+  cachedAdminAccounts = data.accounts;
+  return cachedAdminAccounts;
 }
 
 export function suspendAccount(companyId: string): boolean {
@@ -450,19 +470,21 @@ export function updateAccountApproval(companyId: string, status: ApprovalStatus,
       // Notify any active components
       window.dispatchEvent(new CustomEvent('b2b_account_status_change', { detail: { companyId, status } }));
 
-      // Persist to backend and update Supabase auth metadata
-      if (target) {
+      // Persist to backend and update Supabase auth metadata even if local cache was not hydrated
+      if (companyId) {
         fetch('/api/admin/accounts', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             action: status === 'approved' ? 'approve' : 'suspend',
             companyId,
-            email: target.email,
-            contactName: target.contact_name,
-            companyName: target.name,
+            email: target?.email || email,
+            contactName: target?.contact_name,
+            companyName: target?.name,
           }),
-        }).catch(() => {});
+        }).catch((err) => {
+          console.error('[UPDATE ACCOUNT APPROVAL ERROR]', err);
+        });
       }
     } catch {
       // ignore
@@ -757,15 +779,33 @@ export interface CustomerQuery {
 }
 
 export function getCustomerQueries(): CustomerQuery[] {
-  return [];
+  return cachedCustomerQueries;
 }
 
-export function saveCustomerQueries(_queries: CustomerQuery[], emitEvents = true) {
+export function saveCustomerQueries(queries: CustomerQuery[], emitEvents = true) {
+  cachedCustomerQueries = Array.isArray(queries) ? queries : [];
   if (typeof window === 'undefined') return;
   if (emitEvents) {
     window.dispatchEvent(new CustomEvent('b2b_admin_update'));
     window.dispatchEvent(new CustomEvent('b2b_queries_update'));
   }
+}
+
+/**
+ * Authoritative database-backed loader for customer support queries.
+ * Surfaces HTTP/database errors rather than returning fake empty arrays.
+ */
+export async function fetchCustomerQueries(): Promise<CustomerQuery[]> {
+  const res = await fetch('/api/admin/queries', { cache: 'no-store' });
+  if (!res.ok) {
+    throw new Error(`Failed to fetch customer queries (HTTP ${res.status}).`);
+  }
+  const data = await res.json();
+  if (!Array.isArray(data?.queries)) {
+    throw new Error('Invalid response format from /api/admin/queries.');
+  }
+  cachedCustomerQueries = data.queries;
+  return cachedCustomerQueries;
 }
 
 export function syncLocalCustomerQuery(serverQuery: CustomerQuery) {
@@ -839,14 +879,13 @@ export function addCustomerQuery(
 }
 
 export function replyCustomerQuery(id: string, replyText: string): CustomerQuery | null {
+  if (!id?.trim() || !replyText?.trim()) return null;
+
   const queries = getCustomerQueries();
-  const target = queries.find((q) => q.id === id);
-  if (!target) return null;
+  const existing = queries.find((q) => q.id === id);
 
   const now = new Date();
-  target.status = 'replied';
-  target.reply_text = replyText.trim();
-  target.replied_at = now.toLocaleDateString('en-GB', {
+  const repliedAt = now.toLocaleDateString('en-GB', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
@@ -854,7 +893,29 @@ export function replyCustomerQuery(id: string, replyText: string): CustomerQuery
     minute: '2-digit',
   });
 
-  saveCustomerQueries(queries);
+  const updatedQuery: CustomerQuery = existing
+    ? {
+        ...existing,
+        status: 'replied',
+        reply_text: replyText.trim(),
+        replied_at: repliedAt,
+      }
+    : {
+        id,
+        name: 'Wholesale Trader',
+        company: 'Direct Inquiry',
+        email: '',
+        topic: 'general',
+        message: '',
+        created_at: repliedAt,
+        status: 'replied',
+        reply_text: replyText.trim(),
+        replied_at: repliedAt,
+      };
+
+  if (existing) {
+    saveCustomerQueries(queries.map((q) => (q.id === id ? updatedQuery : q)));
+  }
 
   if (typeof window !== 'undefined') {
     fetch('/api/admin/queries', {
@@ -864,29 +925,32 @@ export function replyCustomerQuery(id: string, replyText: string): CustomerQuery
         action: 'reply',
         id,
         replyText,
-        replySubject: `Re: B2B LINK Support Desk - ${target.topic.toUpperCase()} Inquiry`,
+        replySubject: `Re: B2B LINK Support Desk - ${updatedQuery.topic.toUpperCase()} Inquiry`,
       }),
-    }).catch(() => {});
+    }).catch((err) => {
+      console.error('[REPLY CUSTOMER QUERY ERROR]', err);
+    });
   }
 
-  return target;
+  return updatedQuery;
 }
 
 export function deleteCustomerQuery(id: string): boolean {
+  if (!id?.trim()) return false;
+
   const queries = getCustomerQueries();
   const filtered = queries.filter((q) => q.id !== id);
-  if (filtered.length !== queries.length) {
-    saveCustomerQueries(filtered);
+  saveCustomerQueries(filtered);
 
-    if (typeof window !== 'undefined') {
-      fetch('/api/admin/queries', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'delete', id }),
-      }).catch(() => {});
-    }
-
-    return true;
+  if (typeof window !== 'undefined') {
+    fetch('/api/admin/queries', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'delete', id }),
+    }).catch((err) => {
+      console.error('[DELETE CUSTOMER QUERY ERROR]', err);
+    });
   }
-  return false;
+
+  return true;
 }

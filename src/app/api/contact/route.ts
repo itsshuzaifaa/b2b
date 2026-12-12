@@ -7,8 +7,18 @@ import { sendEmail } from '@/lib/email/dispatcher';
 import { requireAdmin } from '@/lib/auth/guards';
 import { enforceRateLimit } from '@/lib/rate-limit';
 
+function escapeHtml(str: string | null | undefined): string {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export async function GET() {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin('queries.view');
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -72,13 +82,13 @@ export async function POST(request: NextRequest) {
               <h2 style="color: #00E5FF; margin: 0; font-size: 20px; letter-spacing: 1px;">B2B LINK</h2>
               <div style="color: #94A3B8; font-size: 12px; margin-top: 4px;">Global Wholesale & Compliance Desk</div>
             </div>
-            <h3 style="font-size: 18px; margin-bottom: 12px;">Hello ${query.name},</h3>
+            <h3 style="font-size: 18px; margin-bottom: 12px;">Hello ${escapeHtml(query.name)},</h3>
             <p style="font-size: 14px; line-height: 1.6; color: #475569;">
-              Thank you for contacting our Global Compliance & Trader Support Desk regarding <strong>${query.company}</strong>. We have registered your inquiry under reference <strong>#${query.id}</strong>.
+              Thank you for contacting our Global Compliance &amp; Trader Support Desk regarding <strong>${escapeHtml(query.company)}</strong>. We have registered your inquiry under reference <strong>#${escapeHtml(query.id)}</strong>.
             </p>
             <div style="background: #F1F5F9; border-left: 4px solid #0A6CFF; padding: 16px; border-radius: 8px; margin: 20px 0;">
-              <div style="font-size: 12px; font-weight: bold; color: #64748B; text-transform: uppercase;">Topic: ${query.topic.toUpperCase()}</div>
-              <div style="font-size: 14px; color: #1E293B; margin-top: 6px; white-space: pre-wrap;">${query.message}</div>
+              <div style="font-size: 12px; font-weight: bold; color: #64748B; text-transform: uppercase;">Topic: ${escapeHtml(query.topic.toUpperCase())}</div>
+              <div style="font-size: 14px; color: #1E293B; margin-top: 6px; white-space: pre-wrap;">${escapeHtml(query.message)}</div>
             </div>
             <p style="font-size: 14px; line-height: 1.6; color: #475569;">
               A compliance officer will review your submission and reply directly to this email within 1 business day.

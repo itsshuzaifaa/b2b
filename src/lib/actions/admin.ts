@@ -52,10 +52,9 @@ export async function updateSellerVetting(
       : null;
 
     if (fetchError || !company) {
-      const mockComp = MOCK_COMPANIES.find((c) => c.id === companyId);
-      if (mockComp) {
-        mockComp.approval_status = status;
-        return { success: true };
+      if (fetchError && fetchError.code !== 'PGRST116') {
+        console.error('[ADMIN VETTING FETCH ERROR]', fetchError);
+        return { success: false, error: 'Failed to load company record.' };
       }
       return { success: false, error: 'Company record not found.' };
     }
@@ -67,14 +66,16 @@ export async function updateSellerVetting(
       updated_at: new Date().toISOString(),
     };
 
-    const { error: updateError } = await admin
+    const { data: updatedRow, error: updateError } = await admin
       .from('companies')
       .update(updatePayload)
-      .eq('id', companyId);
+      .eq('id', companyId)
+      .select('id')
+      .maybeSingle();
 
-    if (updateError) {
-      console.warn('[ADMIN VETTING UPDATE FALLBACK]', updateError.message);
-      return { success: true };
+    if (updateError || !updatedRow) {
+      console.error('[ADMIN VETTING UPDATE ERROR]', updateError);
+      return { success: false, error: 'Failed to update seller vetting status.' };
     }
 
     // 3. Dispatch Decision Notification Email
@@ -105,8 +106,8 @@ export async function updateSellerVetting(
 
     return { success: true };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected error updating vetting status.';
-    return { success: false, error: message };
+    console.error('[UPDATE SELLER VETTING EXCEPTION]', err);
+    return { success: false, error: 'Unexpected error updating vetting status.' };
   }
 }
 

@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { fetchAllRows, listAllAuthUsers } from '@/lib/supabase/paginate';
 import { requireAdmin } from '@/lib/auth/guards';
+import { adminHasPermission } from '@/lib/admin/staff-store';
+import type { AdminPermission } from '@/lib/admin/permissions';
+import { isValidUuid } from '@/lib/supabase/filter-utils';
 import {
   sendAccountApprovalEmail,
   sendAccountSuspensionEmail,
@@ -13,7 +16,7 @@ import {
 const approvalEmailDedupeCache = new Map<string, number>();
 
 export async function GET() {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin('users.view');
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -243,6 +246,35 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { action, companyId, email, contactName, companyName, reason } = body;
 
+    // Enforce granular staff permissions per admin action
+    const actionPermissionMap: Record<string, AdminPermission> = {
+      verify: 'users.approve_reject',
+      approve: 'users.approve_reject',
+      reject: 'users.approve_reject',
+      update_info: 'users.approve_reject',
+      update_basic_info: 'users.approve_reject',
+      unsuspend: 'users.suspend_delete',
+      suspend: 'users.suspend_delete',
+      delete: 'users.suspend_delete',
+      clear_listings: 'users.suspend_delete',
+      clear_lots: 'users.suspend_delete',
+      update_tier: 'users.edit_tier',
+      tier: 'users.edit_tier',
+    };
+    const requiredPerm = actionPermissionMap[String(action || '')];
+    if (requiredPerm && !adminHasPermission(auth.adminContext, requiredPerm)) {
+      return NextResponse.json(
+        { error: `Forbidden: Missing required permission (${requiredPerm}).`, code: 'PERMISSION_DENIED' },
+        { status: 403 }
+      );
+    }
+    if (!requiredPerm && auth.adminContext.role !== 'super_admin') {
+      return NextResponse.json(
+        { error: 'Forbidden: Unknown admin action requires super_admin privileges.', code: 'PERMISSION_DENIED' },
+        { status: 403 }
+      );
+    }
+
     if (!companyId) {
       return NextResponse.json({ error: 'Company ID is required' }, { status: 400 });
     }
@@ -428,6 +460,9 @@ export async function POST(req: Request) {
       const targetTier = (tier || 'bronze').toLowerCase();
       try {
         const admin = createAdminClient();
+        if (!isValidUuid(companyId)) {
+          return NextResponse.json({ error: 'Invalid company ID format.' }, { status: 400 });
+        }
         const { data: comp } = await admin
           .from('companies')
           .update({
@@ -569,13 +604,14 @@ export async function POST(req: Request) {
           if (testEmailErr) {
             console.error('[ADMIN AUTH EMAIL UPDATE ERROR]', testEmailErr);
             return NextResponse.json(
-              { error: testEmailErr.message || `Cannot update email to "${effectiveNewEmail}". It may already be in use.` },
+              { error: `Cannot update email to "${effectiveNewEmail}". It may already be in use.` },
               { status: 400 }
             );
           }
         } catch (authErr: any) {
+          console.error('[ADMIN AUTH EMAIL UPDATE EXCEPTION]', authErr);
           return NextResponse.json(
-            { error: authErr?.message || `Failed to update authentication email to "${effectiveNewEmail}".` },
+            { error: `Failed to update authentication email to "${effectiveNewEmail}".` },
             { status: 400 }
           );
         }
@@ -627,7 +663,7 @@ export async function POST(req: Request) {
 
       if (updateErr) {
         console.error('[ADMIN UPDATE INFO DB ERROR]', updateErr);
-        return NextResponse.json({ error: updateErr.message }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to update company information' }, { status: 500 });
       }
 
       // 3. Update Supabase Auth user metadata (safely merging with existing user_metadata)
@@ -738,7 +774,7 @@ export async function POST(req: Request) {
       const { error: clearErr } = await admin.from('products').delete().eq('company_id', companyId);
       if (clearErr) {
         console.error('[ADMIN CLEAR LISTINGS ERROR]', clearErr);
-        return NextResponse.json({ error: clearErr.message || 'Failed to clear listings' }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to clear listings' }, { status: 500 });
       }
       return NextResponse.json({ success: true, action: 'cleared_listings', companyId });
     }
@@ -746,13 +782,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Invalid action specified' }, { status: 400 });
   } catch (err: any) {
     console.error('Error in /api/admin/accounts POST:', err);
-    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 }
 
 async function executeAccountDelete(companyId: string) {
-  if (!companyId) {
-    return NextResponse.json({ error: 'Company ID is required' }, { status: 400 });
+  if (!companyId || !isValidUuid(companyId)) {
+    return NextResponse.json({ error: 'Valid Company ID is required' }, { status: 400 });
   }
 
   const admin = createAdminClient();
@@ -765,7 +801,7 @@ async function executeAccountDelete(companyId: string) {
 
   if (fetchErr) {
     console.error('[ADMIN DELETE ACCOUNTS FETCH ERROR]', fetchErr);
-    return NextResponse.json({ error: fetchErr.message || 'Failed to locate company' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to locate company' }, { status: 500 });
   }
 
   // Guard: Verify target is not an admin account
@@ -782,11 +818,13 @@ async function executeAccountDelete(companyId: string) {
 
   const targetCompanyIds = new Set<string>();
   const targetUserIds = new Set<string>();
+  const targetEmails = new Set<string>();
 
   if (targetCompanies && targetCompanies.length > 0) {
     for (const c of targetCompanies) {
       if (c.id) targetCompanyIds.add(c.id);
       if (c.user_id) targetUserIds.add(c.user_id);
+      if (c.contact_email) targetEmails.add(c.contact_email.toLowerCase().trim());
     }
   }
 
@@ -808,6 +846,9 @@ async function executeAccountDelete(companyId: string) {
           );
         }
         targetUserIds.add(authUserCheck.user.id);
+        if (authUserCheck.user.email) {
+          targetEmails.add(authUserCheck.user.email.toLowerCase().trim());
+        }
       }
     } catch (authLookupErr) {
       console.warn('[ADMIN DELETE AUTH LOOKUP ERROR]', authLookupErr);
@@ -818,64 +859,34 @@ async function executeAccountDelete(companyId: string) {
     return NextResponse.json({ error: 'Account not found' }, { status: 404 });
   }
 
-  // 2. Cascade delete records matching company ID
-  for (const tId of targetCompanyIds) {
-    const { error: prodErr } = await admin.from('products').delete().eq('company_id', tId);
-    if (prodErr) {
-      console.error(`[ADMIN DELETE] Error deleting products for company ${tId}:`, prodErr);
-      return NextResponse.json({ error: `Failed to delete products: ${prodErr.message}` }, { status: 500 });
-    }
+  // 2. Execute atomic PostgreSQL transaction via RPC
+  const { error: rpcErr } = await (admin.rpc as any)('delete_account_atomic', {
+    p_company_ids: Array.from(targetCompanyIds),
+    p_user_ids: Array.from(targetUserIds),
+    p_emails: Array.from(targetEmails),
+  });
 
-    const { error: quoteErr } = await admin.from('quotations').delete().eq('seller_company_id', tId);
-    if (quoteErr) {
-      console.error(`[ADMIN DELETE] Error deleting quotations for company ${tId}:`, quoteErr);
-      return NextResponse.json({ error: `Failed to delete quotations: ${quoteErr.message}` }, { status: 500 });
+  if (rpcErr) {
+    console.error('[ADMIN DELETE ATOMIC RPC ERROR]', rpcErr);
+    if (rpcErr.message?.includes('FORBIDDEN_ADMIN_DELETE')) {
+      return NextResponse.json(
+        { error: 'Admin accounts cannot be deleted or removed.' },
+        { status: 403 }
+      );
     }
-
-    const { error: queueErr } = await admin.from('wtb_notifications_queue').delete().eq('seller_company_id', tId);
-    if (queueErr) {
-      console.error(`[ADMIN DELETE] Error deleting notifications for company ${tId}:`, queueErr);
-      return NextResponse.json({ error: `Failed to delete notifications: ${queueErr.message}` }, { status: 500 });
-    }
-
-    const { error: inqSellerErr } = await admin.from('product_inquiries').delete().eq('seller_company_id', tId);
-    if (inqSellerErr) {
-      console.error(`[ADMIN DELETE] Error deleting seller inquiries for company ${tId}:`, inqSellerErr);
-      return NextResponse.json({ error: `Failed to delete seller inquiries: ${inqSellerErr.message}` }, { status: 500 });
-    }
-
-    const { error: payErr } = await admin.from('payments').delete().eq('company_id', tId);
-    if (payErr && !payErr.message?.includes('schema cache') && payErr.code !== '42P01' && payErr.code !== 'PGRST205') {
-      console.error(`[ADMIN DELETE] Error deleting payments for company ${tId}:`, payErr);
-      return NextResponse.json({ error: `Failed to delete payments: ${payErr.message}` }, { status: 500 });
-    }
-
-    const { error: compErr } = await admin.from('companies').delete().eq('id', tId);
-    if (compErr) {
-      console.error(`[ADMIN DELETE] Error deleting company ${tId}:`, compErr);
-      return NextResponse.json({ error: `Failed to delete company: ${compErr.message}` }, { status: 500 });
-    }
+    return NextResponse.json(
+      { error: 'Failed to delete account records.' },
+      { status: 500 }
+    );
   }
 
-  // 3. Cascade delete records matching user ID
+  // 3. Delete Supabase Auth user(s) only after database transaction succeeds
   for (const uId of targetUserIds) {
-    const { error: wtbUserErr } = await admin.from('wtb_requests').delete().eq('buyer_user_id', uId);
-    if (wtbUserErr) {
-      console.error(`[ADMIN DELETE] Error deleting user WTB requests for ${uId}:`, wtbUserErr);
-      return NextResponse.json({ error: `Failed to delete user WTB requests: ${wtbUserErr.message}` }, { status: 500 });
-    }
-
-    const { error: compUserErr } = await admin.from('companies').delete().eq('user_id', uId);
-    if (compUserErr) {
-      console.error(`[ADMIN DELETE] Error deleting company for user ${uId}:`, compUserErr);
-      return NextResponse.json({ error: `Failed to delete company for user: ${compUserErr.message}` }, { status: 500 });
-    }
-
     const { error: authDelErr } = await admin.auth.admin.deleteUser(uId);
     if (authDelErr) {
       if (!authDelErr.message?.toLowerCase().includes('not found')) {
         console.error(`[ADMIN DELETE] Error deleting Auth user ${uId}:`, authDelErr);
-        return NextResponse.json({ error: `Failed to delete auth user: ${authDelErr.message}` }, { status: 500 });
+        return NextResponse.json({ error: 'Failed to delete auth user' }, { status: 500 });
       }
     }
   }
@@ -904,7 +915,7 @@ export async function DELETE(req: Request) {
     return await executeAccountDelete(companyId);
   } catch (err: any) {
     console.error('Error in /api/admin/accounts DELETE:', err);
-    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
+    return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 }
 

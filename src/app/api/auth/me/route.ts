@@ -101,13 +101,29 @@ export async function GET(request: NextRequest) {
       created_at: companyRow?.created_at || user.created_at || new Date().toISOString(),
     };
 
+    const rawAppMeta = (user.app_metadata || {}) as Record<string, unknown>;
+    const safeAppMetadata: Record<string, unknown> = {};
+    for (const key of [
+      'role',
+      'is_admin',
+      'admin_role',
+      'staff_status',
+      'staff_permissions',
+      'staff_full_name',
+      'staff_avatar_url',
+    ]) {
+      if (rawAppMeta[key] !== undefined) {
+        safeAppMetadata[key] = rawAppMeta[key];
+      }
+    }
+
     return NextResponse.json({
       authenticated: true,
       isAdmin,
       user: {
         id: user.id,
         email: user.email,
-        app_metadata: user.app_metadata,
+        app_metadata: safeAppMetadata,
       },
       company: normalizedCompany,
       role: normalizedCompany.role,

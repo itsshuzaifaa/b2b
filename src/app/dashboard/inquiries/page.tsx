@@ -15,7 +15,13 @@ import {
   type InquiryConversation,
 } from '@/lib/messaging/messaging-store';
 import { UpgradeMembershipModal } from '@/components/modals/UpgradeMembershipModal';
-import { isLeadUnlocked, unlockLead, getRemainingUnlocks } from '@/lib/leads/unlock-store';
+import {
+  isLeadUnlocked,
+  unlockLeadOnServer,
+  getRemainingUnlocks,
+  fetchUnlockState,
+  UNLOCK_EVENT_NAME,
+} from '@/lib/leads/unlock-store';
 import type { MembershipTier } from '@/types/database';
 import {
   Search,
@@ -65,6 +71,14 @@ function InquiriesContent() {
   const companyEmail = company?.email;
   const currentTier = ((company?.tier || company?.membership_tier || 'bronze') as string).toLowerCase() as MembershipTier;
   const remainingUnlocks = company ? getRemainingUnlocks(company.id, currentTier) : 0;
+
+  useEffect(() => {
+    if (!companyId) return;
+    void fetchUnlockState(companyId);
+    const onUnlockUpdate = () => setUnlockTrigger((prev) => prev + 1);
+    window.addEventListener(UNLOCK_EVENT_NAME, onUnlockUpdate);
+    return () => window.removeEventListener(UNLOCK_EVENT_NAME, onUnlockUpdate);
+  }, [companyId]);
 
   // Load conversations and subscribe to live storage updates
   useEffect(() => {
@@ -231,17 +245,21 @@ function InquiriesContent() {
       (activeConv.productId ? isLeadUnlocked(company.id, activeConv.productId) : false))
   );
 
-  const handleUnlockBroadcastContact = () => {
+  const handleUnlockBroadcastContact = async () => {
     if (!company) {
       router.push(`/login?redirect=/dashboard/inquiries?id=${activeConv?.id || ''}`);
       return;
     }
     if (!activeConv) return;
 
-    const res = unlockLead(company.id, activeConv.id, currentTier);
+    const res = await unlockLeadOnServer({
+      companyId: company.id,
+      targetId: activeConv.id,
+      targetType: 'inquiry',
+    });
     if (!res.success) {
       setUpgradeModalConfig({
-        title: 'Upgrade to Unlock Trader Contact',
+        title: res.code === 'QUOTA_EXHAUSTED' ? 'Upgrade to Unlock Trader Contact' : 'Unable to Unlock Contact',
         subtitle: res.error || 'You have reached your contact unlock limit on your current plan. Upgrade to immediately reveal verified counterparty emails, phone numbers, and company credentials.',
       });
       setUpgradeModalOpen(true);
@@ -255,7 +273,7 @@ function InquiriesContent() {
     if (!replyText.trim() || !activeConv) return;
 
     if (isMemberBroadcast && !isBroadcastOwner && !isContactUnlocked) {
-      handleUnlockBroadcastContact();
+      void handleUnlockBroadcastContact();
       return;
     }
 

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth/guards';
 import { createAdminClient } from '@/lib/supabase/server';
 import { upsertAdminRowSafe } from '@/lib/admin/staff-store';
+import { validateAvatarUpload } from '@/lib/utils/image-upload';
 
 /**
  * GET /api/admin/profile
@@ -57,22 +58,17 @@ export async function PATCH(request: NextRequest) {
     let avatarUrl = auth.adminContext.avatar_url || null;
 
     if (avatarFile && avatarFile.size > 0) {
-      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-      if (!allowedTypes.includes(avatarFile.type)) {
-        return NextResponse.json({ error: 'Profile picture must be JPG, PNG, WebP, or GIF.' }, { status: 400 });
-      }
-      if (avatarFile.size > 5 * 1024 * 1024) {
-        return NextResponse.json({ error: 'Profile picture must be under 5 MB.' }, { status: 400 });
+      const validated = await validateAvatarUpload(avatarFile);
+      if (!validated.ok) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
       }
 
-      const ext = avatarFile.name.split('.').pop()?.toLowerCase() || 'png';
-      const storagePath = `staff-avatars/${auth.user.id}-${Date.now()}.${ext}`;
-      const buffer = Buffer.from(await avatarFile.arrayBuffer());
+      const storagePath = `staff-avatars/${auth.user.id}-${Date.now()}.${validated.data.ext}`;
 
       const { error: uploadErr } = await admin.storage
         .from('public-assets')
-        .upload(storagePath, buffer, {
-          contentType: avatarFile.type,
+        .upload(storagePath, validated.data.buffer, {
+          contentType: validated.data.contentType,
           upsert: true,
         });
 
@@ -123,7 +119,7 @@ export async function PATCH(request: NextRequest) {
   } catch (err) {
     console.error('[PATCH ADMIN PROFILE ERROR]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to update profile.' },
+      { error: 'Failed to update profile.' },
       { status: 500 }
     );
   }

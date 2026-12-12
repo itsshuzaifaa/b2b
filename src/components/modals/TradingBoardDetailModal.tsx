@@ -5,8 +5,10 @@ import { useRouter } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-context';
 import {
   isLeadUnlocked,
-  unlockLead,
+  unlockLeadOnServer,
   getRemainingUnlocks,
+  fetchUnlockState,
+  UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
 import { startMarketplaceInquiry, dispatchWtbLeadToBuyerDashboard } from '@/lib/messaging/messaging-store';
 import { createProductInquiry } from '@/lib/actions/inquiries';
@@ -68,8 +70,14 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
     setErrorMsg(null);
 
     if (company?.id) {
-      const unlocked = isLeadUnlocked(company.id, item.id);
-      setIsUnlocked(unlocked || tier === 'gold');
+      const sync = () => {
+        const unlocked = isLeadUnlocked(company.id, item.id);
+        setIsUnlocked(unlocked || tier === 'gold');
+      };
+      sync();
+      void fetchUnlockState(company.id).then(sync);
+      window.addEventListener(UNLOCK_EVENT_NAME, sync);
+      return () => window.removeEventListener(UNLOCK_EVENT_NAME, sync);
     } else {
       setIsUnlocked(false);
     }
@@ -100,21 +108,23 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
   const estimatedTotal = (parsedPrice * targetQuantity).toFixed(2);
 
   // Handle unlock click
-  const handleUnlock = () => {
+  const handleUnlock = async () => {
     if (!company) {
       router.push('/login?redirect=/marketplace');
       return;
     }
 
-    if (remainingUnlocks > 0 || tier === 'gold') {
-      const res = unlockLead(company.id, item.id, tier);
-      if (res.success) {
-        setIsUnlocked(true);
-      } else {
-        setUpgradeModalOpen(true);
-      }
-    } else {
+    const res = await unlockLeadOnServer({
+      companyId: company.id,
+      targetId: item.id,
+      targetType: isBuy ? 'wtb' : 'product',
+    });
+    if (res.success) {
+      setIsUnlocked(true);
+    } else if (res.code === 'QUOTA_EXHAUSTED') {
       setUpgradeModalOpen(true);
+    } else {
+      setErrorMsg(res.error || 'Failed to unlock contact. Please try again.');
     }
   };
 

@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { createClient as createSupabaseClient } from '@supabase/supabase-js';
@@ -43,8 +44,8 @@ export async function POST(request: NextRequest) {
         // Suppress error to preserve account enumeration protection
       }
 
-      // 1. Generate 6-digit numeric OTP code
-      const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
+      // 1. Generate 6-digit cryptographically secure numeric OTP code
+      const otpCode = crypto.randomInt(100000, 1000000).toString();
       
       // Store hashed OTP in Redis/database with 15-min expiry, max 5 attempts, and bound targetUserId
       await saveHashedOtp('recovery', rawEmail, otpCode, undefined, targetUserId);
@@ -128,7 +129,7 @@ export async function POST(request: NextRequest) {
       if (updateError) {
         console.error('[RESET PASSWORD UPDATE ERROR]', updateError);
         return NextResponse.json(
-          { error: updateError.message || 'Failed to update password.' },
+          { error: 'Failed to update password. Please ensure your password meets the minimum requirements.' },
           { status: 400 }
         );
       }
@@ -198,7 +199,7 @@ export async function POST(request: NextRequest) {
       if (updateError) {
         console.error('[RESET PASSWORD UPDATE BY ID ERROR]', updateError);
         return NextResponse.json(
-          { error: updateError.message || 'Failed to update password.' },
+          { error: 'Failed to update password. Please ensure your password meets the minimum requirements.' },
           { status: 400 }
         );
       }

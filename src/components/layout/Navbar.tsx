@@ -50,7 +50,7 @@ export function Navbar() {
     <>
       <header className="fixed top-0 left-0 right-0 z-50 flex justify-center pointer-events-none">
       {/* Floating 80% Bar attached to top */}
-      <div className="w-[94%] sm:w-[88%] lg:w-[80%] max-w-[1160px] h-[64px] bg-white/96 backdrop-blur-md shadow-[0_8px_30px_rgba(11,31,58,0.06)] rounded-t-none rounded-b-[32px] border-b border-x border-[#EAEFF6] px-6 sm:px-8 flex items-center justify-between pointer-events-auto transition-all">
+      <div className="w-[94%] sm:w-[88%] lg:w-[80%] max-w-[1160px] h-[64px] bg-white/96 backdrop-blur-md shadow-[0_8px_30px_rgba(11,31,58,0.06)] rounded-t-none rounded-b-[32px] border-b border-x border-[#EAEFF6] px-4 sm:px-6 lg:px-8 flex items-center justify-between pointer-events-auto transition-all">
         {/* Brand Logo */}
         <Link href="/" className="flex items-center group select-none">
           <Image
@@ -89,7 +89,7 @@ export function Navbar() {
         </nav>
 
         {/* Right Action: Sign in & Create account -> Post a WTB request & Dashboard */}
-        <div className="hidden sm:flex items-center gap-6">
+        <div className="hidden md:flex items-center gap-4 lg:gap-6">
           {showAuthenticatedNav ? (
             <>
               <button

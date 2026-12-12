@@ -22,7 +22,7 @@ import {
 import type { WtbRequest, MembershipTier } from '@/types/database';
 import { TIER_LIMITS } from '@/types/database';
 import { getConversationsForUser, syncWithSupabase } from '@/lib/messaging/messaging-store';
-import { getRemainingUnlocks, getUnlockedLeadIds } from '@/lib/leads/unlock-store';
+import { fetchUnlockState } from '@/lib/leads/unlock-store';
 import {
   Plus,
   Inbox,
@@ -100,11 +100,10 @@ export default function OverviewPage() {
     enabled: !!company?.id,
     queryFn: async () => {
       if (!company?.id) return { remainingUnlocks: 2, unlockedCount: 0 };
-      const unlockedIds = getUnlockedLeadIds(company.id);
-      const remaining = getRemainingUnlocks(company.id, currentTier);
+      const state = await fetchUnlockState(company.id, true);
       return {
-        remainingUnlocks: remaining,
-        unlockedCount: unlockedIds.length,
+        remainingUnlocks: state.unlimited ? Infinity : state.remaining,
+        unlockedCount: state.unlockedIds.length,
       };
     },
   });

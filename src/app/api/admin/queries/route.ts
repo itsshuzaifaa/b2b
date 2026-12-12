@@ -10,7 +10,7 @@ import { getDynamicAppUrl } from '@/lib/utils/app-url';
 import { requireAdmin } from '@/lib/auth/guards';
 
 export async function GET() {
-  const auth = await requireAdmin();
+  const auth = await requireAdmin('queries.view');
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
         console.warn('[REPLY EMAIL DISPATCH WARNING]', mailErr);
         emailResult = {
           success: false,
-          error: mailErr instanceof Error ? mailErr.message : 'Email failed',
+          error: 'Email delivery failed',
         };
       }
 

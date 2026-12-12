@@ -1,4 +1,4 @@
-import { NextRequest } from 'next/server';
+import type { NextRequest } from 'next/server';
 
 /**
  * Dynamically resolves the base application URL (e.g. https://b2blink.eu, https://your-app.vercel.app, or http://localhost:3000)
@@ -52,6 +52,55 @@ export async function getDynamicAppUrl(req?: Request | NextRequest | null): Prom
   return 'http://localhost:3000';
 }
 
+function isAllowedHost(rawHost: string): boolean {
+  const hostname = rawHost.split(':')[0].trim().toLowerCase();
+  if (!hostname) return false;
+
+  const isProd = process.env.NODE_ENV === 'production' || process.env.VERCEL === '1';
+
+  // Local development hosts allowed only outside production
+  if (!isProd && (hostname === 'localhost' || hostname === '127.0.0.1')) {
+    return true;
+  }
+
+  // Primary production domain and subdomains
+  if (hostname === 'b2blink.eu' || hostname.endsWith('.b2blink.eu')) {
+    return true;
+  }
+
+  // Vercel preview/production deployment domains
+  if (process.env.VERCEL === '1' && hostname.endsWith('.vercel.app')) {
+    return true;
+  }
+
+  // Explicitly configured env hosts
+  const envHosts = [
+    process.env.VERCEL_PROJECT_PRODUCTION_URL,
+    process.env.VERCEL_URL,
+    process.env.NEXT_PUBLIC_VERCEL_URL,
+  ]
+    .filter(Boolean)
+    .map((h) => h!.replace(/^https?:\/\//i, '').split('/')[0].split(':')[0].toLowerCase());
+
+  if (process.env.NEXT_PUBLIC_APP_URL) {
+    try {
+      const appHost = new URL(process.env.NEXT_PUBLIC_APP_URL.trim()).hostname.toLowerCase();
+      if (appHost && (!isProd || appHost !== 'localhost')) {
+        envHosts.push(appHost);
+      }
+    } catch {}
+  }
+
+  if (process.env.ALLOWED_APP_HOSTS) {
+    process.env.ALLOWED_APP_HOSTS.split(',')
+      .map((h) => h.trim().toLowerCase())
+      .filter(Boolean)
+      .forEach((h) => envHosts.push(h));
+  }
+
+  return envHosts.includes(hostname);
+}
+
 function getOriginFromHeaders(
   headers: Headers | { get(name: string): string | null },
   fallbackUrl?: string
@@ -61,7 +110,9 @@ function getOriginFromHeaders(
     if (fallbackUrl) {
       try {
         const u = new URL(fallbackUrl);
-        if (u.origin && !u.origin.includes('0.0.0.0')) return u.origin.replace(/\/+$/, '');
+        if (u.origin && !u.origin.includes('0.0.0.0') && isAllowedHost(u.host)) {
+          return u.origin.replace(/\/+$/, '');
+        }
       } catch {
         // ignore
       }
@@ -70,8 +121,12 @@ function getOriginFromHeaders(
   }
 
   const cleanHost = host.split(',')[0].trim();
+  if (!isAllowedHost(cleanHost)) {
+    return null;
+  }
+
   let proto = headers.get('x-forwarded-proto')?.split(',')[0].trim();
-  if (!proto) {
+  if (proto !== 'http' && proto !== 'https') {
     proto = cleanHost.includes('localhost') || cleanHost.includes('127.0.0.1') ? 'http' : 'https';
   }
 

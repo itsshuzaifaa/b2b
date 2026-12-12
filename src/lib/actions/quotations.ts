@@ -222,7 +222,26 @@ export async function submitQuotation(data: QuotationInput): Promise<QuotationAc
 
     const totalPrice = data.totalPrice ?? Number((data.unitPrice * data.quantityOffered).toFixed(2));
 
-    // 4. Insert Quotation into quotations table matching exact schema:
+    // 4. Prevent duplicate submitted quotation on retry with identical terms
+    const { data: existingQuote } = await (admin
+      .from('quotations') as any)
+      .select('id')
+      .eq('wtb_request_id', wtb.id)
+      .eq('seller_company_id', seller.id)
+      .eq('status', 'submitted')
+      .eq('offered_unit_price', data.unitPrice)
+      .eq('available_quantity', data.quantityOffered)
+      .maybeSingle();
+
+    if (existingQuote?.id) {
+      return {
+        success: false,
+        error: 'An identical quotation has already been submitted for this WTB request.',
+        code: 'DUPLICATE_QUOTATION',
+      };
+    }
+
+    // 4.1 Insert Quotation into quotations table matching exact schema:
     // Columns: id, wtb_request_id, seller_company_id, offered_unit_price, available_quantity, lead_time_days, notes, status, created_at
     const { data: insertedQuote, error: insertError } = await admin
       .from('quotations')
@@ -238,11 +257,16 @@ export async function submitQuotation(data: QuotationInput): Promise<QuotationAc
       .select('id')
       .single();
 
-    if (insertError || !insertedQuote) {
-      console.warn('[QUOTATION INSERTION NOTICE]', insertError?.message);
+    if (insertError || !insertedQuote?.id) {
+      console.error('[QUOTATION INSERTION ERROR]', insertError);
+      return {
+        success: false,
+        error: 'Failed to submit quotation. Please try again.',
+        code: 'QUOTATION_INSERT_FAILED',
+      };
     }
 
-    const quotationId = insertedQuote?.id || `quote-${Date.now()}`;
+    const quotationId = insertedQuote.id;
 
     // 4.1 Ensure System Communication Product exists for foreign key constraint
     const SYSTEM_PROD_ID = '00000000-0000-4000-a000-000000000001';
@@ -335,8 +359,8 @@ export async function submitQuotation(data: QuotationInput): Promise<QuotationAc
       inquiryId: createdInquiryId,
     };
   } catch (err) {
-    const message = err instanceof Error ? err.message : 'Unexpected error submitting quotation.';
-    return { success: false, error: message };
+    console.error('[SUBMIT QUOTATION EXCEPTION]', err);
+    return { success: false, error: 'Unexpected error submitting quotation.' };
   }
 }
 
@@ -513,7 +537,8 @@ export async function updateQuotationStatus(
     .eq('id', quotationId);
 
   if (updateErr) {
-    return { success: false, error: updateErr.message };
+    console.error('[QUOTATION STATUS UPDATE ERROR]', updateErr);
+    return { success: false, error: 'Failed to update quotation status.' };
   }
 
   return { success: true };

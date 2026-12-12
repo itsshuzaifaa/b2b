@@ -1,8 +1,9 @@
 'use client';
 
-import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useRef } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { MOCK_COMPANIES } from '@/lib/mock-data';
+import { clearUnlockCache } from '@/lib/leads/unlock-store';
 import type { Company, UserRole, MembershipTier, ApprovalStatus } from '@/types/database';
 
 export type DemoRoleType = 'guest' | 'buyer' | 'seller' | 'seller_pending' | 'seller_approved' | 'admin';
@@ -39,6 +40,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [demoRole, setDemoRole] = useState<DemoRoleType>('guest');
+  const inFlightLoadSessionRef = useRef<Promise<void> | null>(null);
+  const lastPresencePingRef = useRef<number>(0);
 
   const resolveEffectiveTier = (companyId?: string, email?: string, currentTier?: string): MembershipTier => {
     if (typeof window === 'undefined') return (currentTier || 'bronze') as MembershipTier;
@@ -134,43 +137,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {
         // ignore
       }
+      clearUnlockCache();
     }
     setCompany(null);
     setDemoRole('guest');
   }, []);
 
   const loadSession = useCallback(async () => {
-    const safetyTimer = setTimeout(() => {
-      setIsLoading(false);
-    }, 3500);
+    if (inFlightLoadSessionRef.current) {
+      return inFlightLoadSessionRef.current;
+    }
 
-    try {
-      // 1. Primary: fetch user session & company from secure server endpoint
-      // companies.approval_status in database is the single authoritative source of truth.
-      const res = await fetch('/api/auth/me', {
-        cache: 'no-store',
-        headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.authenticated && data.company) {
-          if (typeof window !== 'undefined') {
-            localStorage.removeItem('b2b_demo_role');
+    const runPromise = (async () => {
+      const safetyTimer = setTimeout(() => {
+        setIsLoading(false);
+      }, 3500);
+
+      try {
+        // 1. Primary: fetch user session & company from secure server endpoint
+        // companies.approval_status in database is the single authoritative source of truth.
+        const res = await fetch('/api/auth/me', {
+          cache: 'no-store',
+          headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.authenticated && data.company) {
+            if (typeof window !== 'undefined') {
+              localStorage.removeItem('b2b_demo_role');
+            }
+            const resolvedCompany: Company = data.company;
+            setCompany(resolvedCompany);
+            if (typeof window !== 'undefined') {
+              localStorage.setItem('b2b_cached_company', JSON.stringify(resolvedCompany));
+            }
+            setDemoRole(resolvedCompany.role as DemoRoleType);
+            setIsLoading(false);
+            return;
           }
-          const resolvedCompany: Company = data.company;
-          setCompany(resolvedCompany);
-          if (typeof window !== 'undefined') {
-            localStorage.setItem('b2b_cached_company', JSON.stringify(resolvedCompany));
-          }
-          setDemoRole(resolvedCompany.role as DemoRoleType);
-          setIsLoading(false);
-          return;
         }
-      }
 
-      // 2. Direct Supabase Client check as fallback
-      const supabase = createClient();
-      const { data: { user } } = await supabase.auth.getUser();
+        // 2. Direct Supabase Client check as fallback
+        const supabase = createClient();
+        const { data: { user } } = await supabase.auth.getUser();
 
       if (user) {
         if (typeof window !== 'undefined') {
@@ -224,10 +233,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         localStorage.removeItem('b2b_cached_company');
       }
       setDemoRole('guest');
-    } finally {
-      clearTimeout(safetyTimer);
-      setIsLoading(false);
-    }
+      } finally {
+        clearTimeout(safetyTimer);
+        setIsLoading(false);
+        inFlightLoadSessionRef.current = null;
+      }
+    })();
+
+    inFlightLoadSessionRef.current = runPromise;
+    return runPromise;
   }, []);
 
   const setAuthenticatedUser = useCallback((user: any) => {
@@ -302,7 +316,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } = supabase.auth.onAuthStateChange((event, session) => {
       if (session?.user && (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')) {
         setAuthenticatedUser(session.user);
-        void loadSession();
       } else if (event === 'SIGNED_OUT') {
         setCompany(null);
         if (typeof window !== 'undefined') {
@@ -337,7 +350,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!company?.email) return;
 
-    const pingPresence = () => {
+    const pingPresence = (force = false) => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      const now = Date.now();
+      if (!force && now - lastPresencePingRef.current < 60000) {
+        return;
+      }
+      lastPresencePingRef.current = now;
       try {
         if (typeof navigator !== 'undefined' && navigator.sendBeacon) {
           navigator.sendBeacon(
@@ -357,11 +378,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       } catch {}
     };
 
-    pingPresence();
-    const interval = setInterval(pingPresence, 45000);
+    pingPresence(true);
+    const interval = setInterval(() => pingPresence(false), 45000);
 
     const handleActivity = () => {
-      pingPresence();
+      pingPresence(false);
     };
     window.addEventListener('focus', handleActivity, { passive: true });
     window.addEventListener('click', handleActivity, { passive: true });

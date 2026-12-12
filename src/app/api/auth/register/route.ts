@@ -94,7 +94,7 @@ export async function POST(request: NextRequest) {
         );
       }
       console.error('[REGISTER USER ERROR]', createError);
-      return NextResponse.json({ error: createError.message }, { status: 400 });
+      return NextResponse.json({ error: 'Unable to create account with the provided details.' }, { status: 400 });
     }
 
     userId = userData?.user?.id || null;
@@ -206,7 +206,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.error('[REGISTER EXCEPTION]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Registration failed. Please try again.' },
+      { error: 'Registration failed. Please try again.' },
       { status: 500 }
     );
   }

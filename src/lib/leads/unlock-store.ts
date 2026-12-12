@@ -1,13 +1,49 @@
 'use client';
 
-import { TIER_LIMITS, type MembershipTier } from '@/types/database';
+import type { MembershipTier } from '@/types/database';
 
-const UNLOCK_STORAGE_PREFIX = 'b2b_unlocked_leads_';
-const UNLOCK_EVENT_NAME = 'b2b_lead_unlock_update';
+export type UnlockTargetType = 'match' | 'inquiry' | 'product' | 'wtb' | 'lead';
 
-function getStorageKey(companyId: string): string {
-  return `${UNLOCK_STORAGE_PREFIX}${companyId || 'guest'}`;
+export const UNLOCK_EVENT_NAME = 'b2b_lead_unlock_update';
+
+export interface UnlockState {
+  companyId: string | null;
+  loaded: boolean;
+  unlockedIds: string[];
+  tier: MembershipTier;
+  used: number;
+  limit: number | null;
+  remaining: number;
+  unlimited: boolean;
 }
+
+export interface UnlockActionResult {
+  success: boolean;
+  remaining: number;
+  alreadyUnlocked?: boolean;
+  code?: string;
+  error?: string;
+  contact?: {
+    companyName?: string | null;
+    contactName?: string | null;
+    email?: string | null;
+    phone?: string | null;
+  } | null;
+}
+
+let serverState: UnlockState = {
+  companyId: null,
+  loaded: false,
+  unlockedIds: [],
+  tier: 'bronze',
+  used: 0,
+  limit: 2,
+  remaining: 0,
+  unlimited: false,
+};
+
+let inFlightFetch: Promise<UnlockState> | null = null;
+const inFlightUnlocks = new Map<string, Promise<UnlockActionResult>>();
 
 export function broadcastUnlockUpdate(): void {
   if (typeof window !== 'undefined') {
@@ -15,45 +51,127 @@ export function broadcastUnlockUpdate(): void {
   }
 }
 
+export function clearUnlockCache(): void {
+  serverState = {
+    companyId: null,
+    loaded: false,
+    unlockedIds: [],
+    tier: 'bronze',
+    used: 0,
+    limit: 2,
+    remaining: 0,
+    unlimited: false,
+  };
+  inFlightFetch = null;
+  inFlightUnlocks.clear();
+  broadcastUnlockUpdate();
+}
+
 /**
- * Returns all item IDs (product IDs or WTB request IDs) unlocked by this company
+ * Fetches authoritative contact unlock state & quota from GET /api/unlocks.
+ * Fails closed on network or server errors without falling back to browser storage.
+ */
+export async function fetchUnlockState(companyId: string, force = false): Promise<UnlockState> {
+  if (typeof window === 'undefined' || !companyId) {
+    return { ...serverState, companyId: companyId || null, loaded: false, unlockedIds: [] };
+  }
+
+  if (!force && serverState.loaded && serverState.companyId === companyId) {
+    return serverState;
+  }
+
+  if (!force && inFlightFetch && serverState.companyId === companyId) {
+    return inFlightFetch;
+  }
+
+  const targetCompanyId = companyId;
+  const reqPromise = (async (): Promise<UnlockState> => {
+    try {
+      const res = await fetch('/api/unlocks', { cache: 'no-store' });
+      if (!res.ok) {
+        serverState = {
+          companyId: targetCompanyId,
+          loaded: false,
+          unlockedIds: [],
+          tier: serverState.tier,
+          used: 0,
+          limit: serverState.limit,
+          remaining: 0,
+          unlimited: false,
+        };
+        return serverState;
+      }
+
+      const data = await res.json();
+      const unlimited = Boolean(data?.unlimited);
+      const remaining = unlimited ? Infinity : Math.max(0, Number(data?.remaining ?? 0));
+
+      serverState = {
+        companyId: targetCompanyId,
+        loaded: true,
+        unlockedIds: Array.isArray(data?.unlockedIds) ? data.unlockedIds.map(String) : [],
+        tier: (data?.tier || 'bronze') as MembershipTier,
+        used: Number(data?.used ?? 0),
+        limit: unlimited ? null : Number(data?.limit ?? 2),
+        remaining,
+        unlimited,
+      };
+      broadcastUnlockUpdate();
+      return serverState;
+    } catch {
+      serverState = {
+        companyId: targetCompanyId,
+        loaded: false,
+        unlockedIds: [],
+        tier: serverState.tier,
+        used: 0,
+        limit: serverState.limit,
+        remaining: 0,
+        unlimited: false,
+      };
+      return serverState;
+    } finally {
+      inFlightFetch = null;
+    }
+  })();
+
+  serverState.companyId = targetCompanyId;
+  inFlightFetch = reqPromise;
+  return reqPromise;
+}
+
+/**
+ * Returns unlocked target IDs from the server-synchronized state (fail-closed).
  */
 export function getUnlockedLeadIds(companyId: string): string[] {
-  if (typeof window === 'undefined') return [];
-  try {
-    const raw = localStorage.getItem(getStorageKey(companyId));
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-    return [];
-  } catch {
+  if (!companyId || !serverState.loaded || serverState.companyId !== companyId) {
     return [];
   }
+  return serverState.unlockedIds;
 }
 
 /**
- * Checks if a specific product or WTB contact has already been unlocked by this company
+ * Checks if a specific target ID is unlocked in the server-synchronized state.
  */
 export function isLeadUnlocked(companyId: string, leadId: string): boolean {
-  if (!leadId) return false;
-  const unlocked = getUnlockedLeadIds(companyId);
-  return unlocked.includes(leadId);
+  if (!companyId || !leadId || !serverState.loaded || serverState.companyId !== companyId) {
+    return false;
+  }
+  return serverState.unlockedIds.includes(leadId);
 }
 
 /**
- * Calculates remaining unlocks based on membership tier
+ * Returns remaining unlocks from the server-synchronized state.
  */
 export function getRemainingUnlocks(companyId: string, tier: MembershipTier = 'bronze'): number {
-  const limit = TIER_LIMITS[tier]?.contactUnlocks ?? 2;
-  if (limit === Infinity) return Infinity;
-
-  const used = getUnlockedLeadIds(companyId).length;
-  return Math.max(0, limit - used);
+  if (!companyId || !serverState.loaded || serverState.companyId !== companyId) {
+    return tier === 'gold' ? Infinity : 0;
+  }
+  return serverState.unlimited ? Infinity : Math.max(0, serverState.remaining);
 }
 
 /**
- * Checks whether user has exhausted their contact unlocks
+ * Checks whether the company has exhausted its server-side contact unlock quota.
  */
 export function hasExhaustedUnlocks(companyId: string, tier: MembershipTier = 'bronze'): boolean {
   const remaining = getRemainingUnlocks(companyId, tier);
@@ -61,40 +179,103 @@ export function hasExhaustedUnlocks(companyId: string, tier: MembershipTier = 'b
 }
 
 /**
- * Unlocks a lead contact.
- * - If already unlocked, returns success.
- * - If not unlocked, verifies quota, appends to storage, and broadcasts change.
+ * Persists a contact unlock via POST /api/unlocks with atomic server-side quota enforcement.
+ * Deduplicates concurrent clicks for the same target ID.
  */
-export function unlockLead(
-  companyId: string,
-  leadId: string,
-  tier: MembershipTier = 'bronze'
-): { success: boolean; remaining: number; error?: string } {
+export async function unlockLeadOnServer(params: {
+  companyId: string;
+  targetId: string;
+  targetType?: UnlockTargetType;
+  wtbId?: string;
+  wtsProductId?: string;
+}): Promise<UnlockActionResult> {
+  const { companyId, targetId, targetType = 'lead', wtbId, wtsProductId } = params;
+
   if (typeof window === 'undefined') {
     return { success: false, remaining: 0, error: 'Cannot unlock on server' };
   }
-
-  const unlocked = getUnlockedLeadIds(companyId);
-  if (unlocked.includes(leadId)) {
-    return { success: true, remaining: getRemainingUnlocks(companyId, tier) };
+  if (!companyId || !targetId) {
+    return { success: false, remaining: 0, error: 'Missing company or target identifier.' };
   }
 
-  const limit = TIER_LIMITS[tier]?.contactUnlocks ?? 2;
-  if (limit !== Infinity && unlocked.length >= limit) {
-    return {
-      success: false,
-      remaining: 0,
-      error: `You have reached your limit of ${limit} contact unlocks on the ${tier.toUpperCase()} plan. Please upgrade to unlock more.`,
-    };
+  const dedupeKey = `${companyId}:${targetId}`;
+  const existingReq = inFlightUnlocks.get(dedupeKey);
+  if (existingReq) {
+    return existingReq;
   }
 
-  const updated = [...unlocked, leadId];
-  try {
-    localStorage.setItem(getStorageKey(companyId), JSON.stringify(updated));
-    broadcastUnlockUpdate();
-    const remaining = limit === Infinity ? Infinity : Math.max(0, limit - updated.length);
-    return { success: true, remaining };
-  } catch {
-    return { success: false, remaining: 0, error: 'Failed to save unlock status' };
-  }
+  const reqPromise = (async (): Promise<UnlockActionResult> => {
+    try {
+      const res = await fetch('/api/unlocks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          targetId,
+          targetType,
+          wtbId,
+          wtsProductId,
+        }),
+      });
+
+      const data = await res.json().catch(() => null);
+      const unlimited = Boolean(data?.unlimited);
+      const remaining = unlimited ? Infinity : Math.max(0, Number(data?.remaining ?? 0));
+
+      if (!res.ok || !data?.success) {
+        if (typeof data?.used === 'number') {
+          serverState = {
+            ...serverState,
+            companyId,
+            loaded: true,
+            used: data.used,
+            limit: unlimited ? null : Number(data?.limit ?? serverState.limit ?? 2),
+            remaining,
+            unlimited,
+          };
+          broadcastUnlockUpdate();
+        }
+
+        return {
+          success: false,
+          remaining,
+          code: data?.code,
+          error: data?.error || 'Failed to unlock contact. Please try again.',
+        };
+      }
+
+      const nextUnlockedIds = serverState.companyId === companyId && serverState.loaded
+        ? Array.from(new Set([...serverState.unlockedIds, targetId]))
+        : [targetId];
+
+      serverState = {
+        companyId,
+        loaded: true,
+        unlockedIds: nextUnlockedIds,
+        tier: (data.tier || serverState.tier || 'bronze') as MembershipTier,
+        used: Number(data.used ?? nextUnlockedIds.length),
+        limit: unlimited ? null : Number(data.limit ?? serverState.limit ?? 2),
+        remaining,
+        unlimited,
+      };
+      broadcastUnlockUpdate();
+
+      return {
+        success: true,
+        remaining,
+        alreadyUnlocked: Boolean(data.alreadyUnlocked),
+        contact: data.contact || null,
+      };
+    } catch {
+      return {
+        success: false,
+        remaining: getRemainingUnlocks(companyId),
+        error: 'Unable to reach unlock service. Please try again.',
+      };
+    } finally {
+      inFlightUnlocks.delete(dedupeKey);
+    }
+  })();
+
+  inFlightUnlocks.set(dedupeKey, reqPromise);
+  return reqPromise;
 }

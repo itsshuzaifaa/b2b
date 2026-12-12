@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { requireAdmin, requireApprovedUser } from '@/lib/auth/guards';
+import { isValidUuid, quotePostgrestValue } from '@/lib/supabase/filter-utils';
 import type { ChatMessage, InquiryConversation } from '@/lib/messaging/messaging-store';
 import { sendNewInAppMessageEmail } from '@/lib/email/dispatcher';
 import { enqueueMessageNotification } from '@/lib/presence/presence-tracker';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 interface RawInquiryRow {
   id: string;
@@ -249,7 +251,7 @@ export async function GET(req: NextRequest) {
     let isAdmin = false;
 
     if (role === 'admin') {
-      const auth = await requireAdmin();
+      const auth = await requireAdmin('messages.view');
       if (auth.errorResponse) return auth.errorResponse;
       isAdmin = true;
     } else {
@@ -284,21 +286,22 @@ export async function GET(req: NextRequest) {
     // Optimized SQL-level filtering for member queries to protect database resources
     if (!isAdmin) {
       const sessionEmail = (authCompany?.contact_email || authUser?.email || '').toLowerCase().trim();
-      const sessionCompanyId = authCompany?.id;
+      const sessionCompanyId = isValidUuid(authCompany?.id) ? authCompany.id : null;
 
       if (sessionCompanyId && sessionEmail) {
-        inqQuery = inqQuery.or(`seller_company_id.eq.${sessionCompanyId},buyer_email.ilike.${sessionEmail},status.ilike.broadcast%`);
+        inqQuery = inqQuery.or(`seller_company_id.eq.${sessionCompanyId},buyer_email.ilike.${quotePostgrestValue(sessionEmail)},status.ilike.broadcast%`);
       } else if (sessionCompanyId) {
         inqQuery = inqQuery.or(`seller_company_id.eq.${sessionCompanyId},status.ilike.broadcast%`);
       } else if (sessionEmail) {
-        inqQuery = inqQuery.or(`buyer_email.ilike.${sessionEmail},status.ilike.broadcast%`);
+        inqQuery = inqQuery.or(`buyer_email.ilike.${quotePostgrestValue(sessionEmail)},status.ilike.broadcast%`);
       }
     }
 
     const { data: rows, error } = await inqQuery;
 
     if (error) {
-      return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+      console.error('[GET INQUIRIES ERROR]', error);
+      return NextResponse.json({ success: false, error: 'Failed to fetch inquiries' }, { status: 500 });
     }
 
     // Build scoped company lookup only for companies/emails referenced by the fetched inquiries
@@ -399,8 +402,9 @@ export async function GET(req: NextRequest) {
       conversations,
     });
   } catch (err) {
+    console.error('[GET INQUIRIES EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to fetch inquiries' },
+      { success: false, error: 'Failed to fetch inquiries' },
       { status: 500 }
     );
   }
@@ -620,8 +624,10 @@ export async function POST(req: NextRequest) {
 
     // 1. Return list of members for Admin direct messaging (all non-suspended members)
     if (action === 'get_sellers') {
-      const auth = await requireAdmin();
+      const auth = await requireAdmin('messages.view');
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.user.id);
+      if (rl) return rl;
 
       const { data: sellers, error: sErr } = await supabase
         .from('companies')
@@ -632,7 +638,8 @@ export async function POST(req: NextRequest) {
         .order('company_name');
 
       if (sErr) {
-        return NextResponse.json({ success: false, error: sErr.message }, { status: 500 });
+        console.error('[GET SELLERS ERROR]', sErr);
+        return NextResponse.json({ success: false, error: 'Failed to load sellers' }, { status: 500 });
       }
 
       return NextResponse.json({ success: true, sellers: sellers || [] });
@@ -642,6 +649,8 @@ export async function POST(req: NextRequest) {
     if (action === 'mark_read') {
       const auth = await requireApprovedUser();
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.company?.id || auth.user.id);
+      if (rl) return rl;
 
       const { conversationId, role } = body;
       if (conversationId) {
@@ -666,7 +675,7 @@ export async function POST(req: NextRequest) {
             const callerCompId = auth.company?.id;
             const isParticipant =
               auth.isAdmin ||
-              (callerCompId && (row.seller_company_id === callerCompId || row.buyer_company === callerCompId)) ||
+              (callerCompId && row.seller_company_id === callerCompId) ||
               (callerEmail && (
                 row.buyer_email?.toLowerCase().trim() === callerEmail ||
                 (row as any).seller_company?.contact_email?.toLowerCase().trim() === callerEmail
@@ -710,8 +719,10 @@ export async function POST(req: NextRequest) {
 
     // 2. Admin sends a private direct message to a specific member/seller
     if (action === 'admin_direct_message') {
-      const auth = await requireAdmin();
+      const auth = await requireAdmin('messages.send');
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.user.id);
+      if (rl) return rl;
 
       const { sellerCompanyId, text, adminName, adminId, sellerEmail, companyName, contactName } = body;
       if (!sellerCompanyId || !text?.trim()) {
@@ -842,10 +853,14 @@ export async function POST(req: NextRequest) {
         `)
         .eq('status', 'admin_desk');
 
+      const validTargetCompanyId = isValidUuid(targetCompanyId) ? targetCompanyId : null;
+      if (!validTargetCompanyId) {
+        return NextResponse.json({ success: false, error: 'Valid target company ID is required.' }, { status: 400 });
+      }
       if (targetCompanyEmail && targetCompanyEmail.includes('@')) {
-        threadQuery = threadQuery.or(`seller_company_id.eq.${targetCompanyId},buyer_email.ilike.${targetCompanyEmail}`);
+        threadQuery = threadQuery.or(`seller_company_id.eq.${validTargetCompanyId},buyer_email.ilike.${quotePostgrestValue(targetCompanyEmail)}`);
       } else {
-        threadQuery = threadQuery.eq('seller_company_id', targetCompanyId);
+        threadQuery = threadQuery.eq('seller_company_id', validTargetCompanyId);
       }
 
       const { data: existingRows } = await threadQuery
@@ -914,7 +929,8 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (insertErr || !newRow) {
-        return NextResponse.json({ success: false, error: insertErr?.message || 'Failed to create thread' }, { status: 500 });
+        console.error('[ADMIN DIRECT MESSAGE INSERT ERROR]', insertErr);
+        return NextResponse.json({ success: false, error: 'Failed to create thread' }, { status: 500 });
       }
 
       void notifyInAppMessageRecipient({
@@ -935,6 +951,8 @@ export async function POST(req: NextRequest) {
     if (action === 'send_message') {
       const auth = await requireApprovedUser();
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.company?.id || auth.user.id);
+      if (rl) return rl;
 
       const { conversationId, message } = body;
       if (!conversationId || !message?.text?.trim()) {
@@ -1041,8 +1059,7 @@ export async function POST(req: NextRequest) {
 
       const isSeller = Boolean(callerCompId && row.seller_company_id === callerCompId);
       const isBuyer = Boolean(
-        (callerCompId && row.buyer_company === callerCompId) ||
-        (callerEmail && row.buyer_email?.toLowerCase().trim() === callerEmail)
+        callerEmail && row.buyer_email?.toLowerCase().trim() === callerEmail
       );
       const isSellerEmail = Boolean(
         callerEmail && (row as any).seller_company?.contact_email?.toLowerCase().trim() === callerEmail
@@ -1107,7 +1124,8 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       if (updateErr) {
-        return NextResponse.json({ success: false, error: updateErr.message }, { status: 500 });
+        console.error('[SEND MESSAGE UPDATE ERROR]', updateErr);
+        return NextResponse.json({ success: false, error: 'Failed to send message' }, { status: 500 });
       }
 
       const updatedRow = (updatedRowData || {
@@ -1134,8 +1152,10 @@ export async function POST(req: NextRequest) {
 
     // 4. Create or Update Broadcast (ensures exactly 1 for sellers and 1 for buyers)
     if (action === 'create_broadcast') {
-      const auth = await requireAdmin();
+      const auth = await requireAdmin('overview.broadcast_sellers');
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.user.id);
+      if (rl) return rl;
 
       const { title, text, adminName, adminId, targetAudience } = body;
       if (!text?.trim()) {
@@ -1220,7 +1240,8 @@ export async function POST(req: NextRequest) {
           .single();
 
         if (upErr || !updatedRow) {
-          return NextResponse.json({ success: false, error: upErr?.message || 'Broadcast update failed' }, { status: 500 });
+          console.error('[BROADCAST UPDATE ERROR]', upErr);
+          return NextResponse.json({ success: false, error: 'Broadcast update failed' }, { status: 500 });
         }
         finalRow = updatedRow;
       } else {
@@ -1263,7 +1284,8 @@ export async function POST(req: NextRequest) {
           .single();
 
         if (insertErr || !newRow) {
-          return NextResponse.json({ success: false, error: insertErr?.message || 'Broadcast creation failed' }, { status: 500 });
+          console.error('[BROADCAST INSERT ERROR]', insertErr);
+          return NextResponse.json({ success: false, error: 'Broadcast creation failed' }, { status: 500 });
         }
         finalRow = newRow;
       }
@@ -1378,6 +1400,26 @@ export async function POST(req: NextRequest) {
     if (action === 'create_member_broadcast') {
       const auth = await requireApprovedUser();
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.company?.id || auth.user.id);
+      if (rl) return rl;
+
+      // V05: Enforce Gold membership server-side from trusted company record (or admin broadcast permission)
+      if (auth.isAdmin) {
+        const adminAuth = await requireAdmin('overview.broadcast_sellers');
+        if (adminAuth.errorResponse) return adminAuth.errorResponse;
+      } else {
+        const serverTier = (auth.company?.tier || auth.company?.membership_tier || 'bronze').toString().toLowerCase();
+        if (serverTier !== 'gold') {
+          return NextResponse.json(
+            {
+              success: false,
+              error: 'Forbidden: Gold membership is required to send platform-wide broadcasts.',
+              code: 'GOLD_TIER_REQUIRED',
+            },
+            { status: 403 }
+          );
+        }
+      }
 
       const {
         broadcastKind, // 'wtb' | 'wts'
@@ -1524,12 +1566,12 @@ export async function POST(req: NextRequest) {
     if (action === 'fork_broadcast_reply') {
       const auth = await requireApprovedUser();
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.company?.id || auth.user.id);
+      if (rl) return rl;
 
       const {
         broadcastId,
         messageText,
-        targetOwnerCompanyId,
-        targetOwnerEmail,
         broadcastKind,
         broadcastTitle,
       } = body;
@@ -1544,24 +1586,24 @@ export async function POST(req: NextRequest) {
       const callerCompanyName = auth.company?.company_name || 'Commercial Member';
       const callerPhone = auth.company?.phone || null;
 
-      // Resolve broadcast owner details
-      let ownerCompId = targetOwnerCompanyId;
-      let ownerEmail = (targetOwnerEmail || '').toLowerCase().trim();
+      // Always resolve broadcast owner strictly from the database broadcast record (never trust client-supplied owner ID/email)
+      const { data: bcastRow } = await supabase
+        .from('product_inquiries')
+        .select('seller_company_id, buyer_email, buyer_name, buyer_company, message, status')
+        .eq('id', broadcastId)
+        .maybeSingle();
 
-      if (!ownerCompId || !ownerEmail) {
-        const { data: bcastRow } = await supabase
-          .from('product_inquiries')
-          .select('seller_company_id, buyer_email, buyer_name, buyer_company, message, status')
-          .eq('id', broadcastId)
-          .maybeSingle();
-
-        if (bcastRow) {
-          const bcastMsgs = parseMessagesFromRow(bcastRow.message, bcastRow as unknown as RawInquiryRow);
-          const firstMsg = bcastMsgs[0];
-          ownerCompId = ownerCompId || firstMsg?.broadcastDetails?.ownerCompanyId || bcastRow.seller_company_id;
-          ownerEmail = ownerEmail || (firstMsg?.broadcastDetails?.ownerEmail || bcastRow.buyer_email || '').toLowerCase().trim();
-        }
+      if (!bcastRow) {
+        return NextResponse.json({ success: false, error: 'Broadcast not found.' }, { status: 404 });
       }
+      if (!bcastRow.status?.startsWith('broadcast')) {
+        return NextResponse.json({ success: false, error: 'Referenced record is not a broadcast.' }, { status: 400 });
+      }
+
+      const bcastMsgs = parseMessagesFromRow(bcastRow.message, bcastRow as unknown as RawInquiryRow);
+      const firstMsg = bcastMsgs[0];
+      let ownerCompId = firstMsg?.broadcastDetails?.ownerCompanyId || bcastRow.seller_company_id;
+      const ownerEmail = (firstMsg?.broadcastDetails?.ownerEmail || bcastRow.buyer_email || '').toLowerCase().trim();
 
       if (!ownerCompId) {
         ownerCompId = await getAdminCompanyId(supabase);
@@ -1676,7 +1718,8 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (insertErr || !newRow) {
-        return NextResponse.json({ success: false, error: insertErr?.message || 'Failed to fork broadcast conversation' }, { status: 500 });
+        console.error('[FORK BROADCAST INSERT ERROR]', insertErr);
+        return NextResponse.json({ success: false, error: 'Failed to fork broadcast conversation' }, { status: 500 });
       }
 
       void notifyInAppMessageRecipient({
@@ -1696,6 +1739,8 @@ export async function POST(req: NextRequest) {
     if (action === 'contact_admin') {
       const auth = await requireApprovedUser();
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.company?.id || auth.user.id);
+      if (rl) return rl;
 
       const { initialMessage } = body;
       const effectiveSellerCompanyId = auth.isAdmin ? (body.sellerCompanyId || auth.company?.id) : auth.company!.id;
@@ -1747,7 +1792,8 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (insertErr || !newRow) {
-        return NextResponse.json({ success: false, error: insertErr?.message || 'Contact admin failed' }, { status: 500 });
+        console.error('[CONTACT ADMIN INSERT ERROR]', insertErr);
+        return NextResponse.json({ success: false, error: 'Contact admin failed' }, { status: 500 });
       }
 
       // Notify Admin Desk of new in-app support message
@@ -1768,10 +1814,11 @@ export async function POST(req: NextRequest) {
     if (action === 'create_inquiry') {
       const auth = await requireApprovedUser();
       if (auth.errorResponse) return auth.errorResponse;
+      const rl = await enforceRateLimit(req, 'inquiries', auth.company?.id || auth.user.id);
+      if (rl) return rl;
 
       const {
         productId,
-        sellerCompanyId,
         requestedQuantity,
         targetPrice,
         initialMessage,
@@ -1790,13 +1837,21 @@ export async function POST(req: NextRequest) {
       const effectiveBuyerCompany = auth.company?.company_name || 'Commercial Member';
       const effectiveBuyerPhone = auth.company?.phone || body.buyerPhone || null;
 
-      let resolvedSellerId = sellerCompanyId;
-      if (!resolvedSellerId) {
-        const { data: prod } = await supabase.from('products').select('company_id').eq('id', productId).single();
-        resolvedSellerId = prod?.company_id;
-      }
-      if (!resolvedSellerId) {
-        resolvedSellerId = 'bc031215-8e34-4709-a97f-0df9cca07e63';
+      // Always resolve seller company from the database product record (never trust client-supplied sellerCompanyId)
+      const systemProductId = await getSystemProductId(supabase);
+      let resolvedSellerId: string | null = null;
+      if (productId === systemProductId) {
+        resolvedSellerId = await getAdminCompanyId(supabase);
+      } else {
+        const { data: prod } = await supabase
+          .from('products')
+          .select('company_id')
+          .eq('id', productId)
+          .maybeSingle();
+        if (!prod?.company_id) {
+          return NextResponse.json({ success: false, error: 'Product not found.' }, { status: 404 });
+        }
+        resolvedSellerId = prod.company_id;
       }
 
       const initialChatMessage: ChatMessage = {
@@ -1842,7 +1897,8 @@ export async function POST(req: NextRequest) {
         .single();
 
       if (insertErr || !newRow) {
-        return NextResponse.json({ success: false, error: insertErr?.message || 'Failed to record inquiry' }, { status: 500 });
+        console.error('[CREATE INQUIRY INSERT ERROR]', insertErr);
+        return NextResponse.json({ success: false, error: 'Failed to record inquiry' }, { status: 500 });
       }
 
       // Notify seller of new in-app inquiry message
@@ -1859,10 +1915,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    const rl = await enforceRateLimit(req, 'inquiries');
+    if (rl) return rl;
+
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
   } catch (err) {
+    console.error('[POST INQUIRIES EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Server error processing inquiry' },
+      { success: false, error: 'Server error processing inquiry' },
       { status: 500 }
     );
   }

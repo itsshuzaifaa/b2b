@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, Suspense } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/lib/auth/auth-context';
+import { useTradingBoardSync } from '@/lib/hooks/useTradingBoardSync';
 import { Search, ChevronDown, PlusCircle, Sparkles, Filter, Store, Package, FileText, ArrowRight } from 'lucide-react';
 import { TradingBoardDetailModal } from '@/components/modals/TradingBoardDetailModal';
 import { CreateWtbModal } from '@/components/modals/CreateWtbModal';
@@ -189,21 +190,7 @@ function DashboardMarketplaceContent() {
     }
   };
 
-  useEffect(() => {
-    refreshItems();
-    window.addEventListener('b2b_wtb_created', refreshItems);
-    window.addEventListener('b2b_listing_created', refreshItems);
-    window.addEventListener('b2b_listings_updated', refreshItems);
-    window.addEventListener('b2b_admin_update', refreshItems);
-    window.addEventListener('storage', refreshItems);
-    return () => {
-      window.removeEventListener('b2b_wtb_created', refreshItems);
-      window.removeEventListener('b2b_listing_created', refreshItems);
-      window.removeEventListener('b2b_listings_updated', refreshItems);
-      window.removeEventListener('b2b_admin_update', refreshItems);
-      window.removeEventListener('storage', refreshItems);
-    };
-  }, [company]);
+  useTradingBoardSync(refreshItems, [company]);
 
   // Compute counts
   const totalCount = items.length;

@@ -7,6 +7,7 @@ import { Search, ChevronDown, ArrowRight, Barcode } from 'lucide-react';
 import { TradingBoardDetailModal } from '@/components/modals/TradingBoardDetailModal';
 import { AuthGateModal } from '@/components/modals/AuthGateModal';
 import { useAuth } from '@/lib/auth/auth-context';
+import { useTradingBoardSync } from '@/lib/hooks/useTradingBoardSync';
 import {
   ALL_TRADING_BOARD_ITEMS,
   type TradingBoardItem,
@@ -197,27 +198,7 @@ export function LiveTradingBoard() {
     }
   }, [company]);
 
-  useEffect(() => {
-    refreshBoard();
-
-    const handleUpdate = () => {
-      refreshBoard();
-    };
-
-    window.addEventListener('b2b_wtb_created', handleUpdate);
-    window.addEventListener('b2b_listing_created', handleUpdate);
-    window.addEventListener('b2b_listings_updated', handleUpdate);
-    window.addEventListener('b2b_admin_update', handleUpdate);
-    window.addEventListener('storage', handleUpdate);
-
-    return () => {
-      window.removeEventListener('b2b_wtb_created', handleUpdate);
-      window.removeEventListener('b2b_listing_created', handleUpdate);
-      window.removeEventListener('b2b_listings_updated', handleUpdate);
-      window.removeEventListener('b2b_admin_update', handleUpdate);
-      window.removeEventListener('storage', handleUpdate);
-    };
-  }, [refreshBoard]);
+  useTradingBoardSync(refreshBoard, [refreshBoard]);
 
   // Extract unique categories
   const categoriesList = useMemo(() => {

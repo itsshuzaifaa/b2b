@@ -18,7 +18,7 @@ export type ProductCondition =
   | 'worn_out'
   | string;
 export type WtbStatus = 'open' | 'fulfilled' | 'closed' | 'expired';
-export type QuoteStatus = 'pending' | 'accepted' | 'rejected' | 'expired' | 'withdrawn';
+export type QuoteStatus = 'pending' | 'submitted' | 'accepted' | 'rejected' | 'expired' | 'withdrawn';
 export type NotificationType = 'niche_alert' | 'barcode_match';
 export type QueueStatus = 'pending' | 'sent' | 'failed';
 export type SubscriptionStatus = 'active' | 'past_due' | 'canceled' | 'expired' | 'free';
@@ -109,6 +109,7 @@ export type Product = {
   status: ProductStatus;
   is_hot: boolean;
   images?: string[];
+  image_urls?: string[] | null;
   created_at: string;
   updated_at?: string;
   activated_at?: string;
@@ -166,15 +167,47 @@ export type Quotation = {
   id: string;
   wtb_request_id: string;
   seller_company_id: string;
-  unit_price: number;
+  offered_unit_price?: number;
+  available_quantity?: number;
+  unit_price?: number;
   total_price?: number | null;
-  quantity_offered: number;
+  quantity_offered?: number;
   lead_time_days?: number | null;
   notes?: string | null;
   status: QuoteStatus;
   created_at: string;
   wtb_request?: WtbRequest;
   seller_company?: Company;
+};
+
+export type AdminRecord = {
+  id: string;
+  user_id?: string | null;
+  email: string;
+  notes?: string | null;
+  role: 'super_admin' | 'staff' | string;
+  full_name?: string | null;
+  phone?: string | null;
+  avatar_url?: string | null;
+  job_title?: string | null;
+  permissions: string[];
+  status: 'invited' | 'active' | 'suspended' | string;
+  invite_token_hash?: string | null;
+  invite_expires_at?: string | null;
+  invited_by?: string | null;
+  invited_at?: string | null;
+  onboarded_at?: string | null;
+  created_at: string;
+  updated_at?: string;
+};
+
+export type ContactUnlockRecord = {
+  id: string;
+  company_id: string;
+  unlocked_by?: string | null;
+  target_id: string;
+  target_type: 'match' | 'inquiry' | 'product' | 'wtb' | 'lead';
+  created_at: string;
 };
 
 export type WtbNotificationQueue = {
@@ -275,7 +308,8 @@ export type Database = {
       quotations: {
         Row: Quotation;
         Insert: Partial<Quotation> &
-          Pick<Quotation, 'wtb_request_id' | 'seller_company_id' | 'unit_price' | 'quantity_offered'>;
+          Pick<Quotation, 'wtb_request_id' | 'seller_company_id'> &
+          ({ offered_unit_price: number; available_quantity: number } | { unit_price: number; quantity_offered: number });
         Update: Partial<Quotation>;
         Relationships: [];
       };
@@ -350,6 +384,21 @@ export type Database = {
         Update: Partial<Subscription>;
         Relationships: [];
       };
+      admins: {
+        Row: AdminRecord;
+        Insert: Partial<AdminRecord> & Pick<AdminRecord, 'email'>;
+        Update: Partial<AdminRecord>;
+        Relationships: [];
+      };
+      contact_unlocks: {
+        Row: ContactUnlockRecord;
+        Insert: Omit<ContactUnlockRecord, 'id' | 'created_at'> & {
+          id?: string;
+          created_at?: string;
+        };
+        Update: Partial<ContactUnlockRecord>;
+        Relationships: [];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -358,6 +407,23 @@ export type Database = {
           p_company_id: string;
         };
         Returns: number;
+      };
+      delete_account_atomic: {
+        Args: {
+          p_company_ids?: string[];
+          p_user_ids?: string[];
+          p_emails?: string[];
+        };
+        Returns: Record<string, unknown>;
+      };
+      unlock_contact_atomic: {
+        Args: {
+          p_company_id: string;
+          p_user_id: string;
+          p_target_id: string;
+          p_target_type: 'match' | 'inquiry' | 'product' | 'wtb' | 'lead';
+        };
+        Returns: Record<string, unknown>;
       };
     };
   };

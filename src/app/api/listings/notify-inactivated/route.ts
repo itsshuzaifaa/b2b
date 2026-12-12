@@ -144,7 +144,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[NOTIFY INACTIVATED LISTINGS ERROR]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to send inactivation notification' },
+      { success: false, error: 'Failed to send inactivation notification' },
       { status: 500 }
     );
   }

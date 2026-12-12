@@ -70,7 +70,7 @@ async function handleInactivityCheck(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        error: err instanceof Error ? err.message : 'Internal server error while processing inactivity reminders',
+        error: 'Internal server error while processing inactivity reminders',
       },
       { status: 500 }
     );

@@ -8,6 +8,7 @@ import { useAuth } from '@/lib/auth/auth-context';
 import { DashboardSkeleton } from '@/components/skeletons/DashboardSkeleton';
 import type { Company, ApprovalStatus } from '@/types/database';
 import { getUnreadInquiriesCountForUser, syncWithSupabase } from '@/lib/messaging/messaging-store';
+import { fetchUnlockState, getRemainingUnlocks, getUnlockedLeadIds, UNLOCK_EVENT_NAME } from '@/lib/leads/unlock-store';
 import { WelcomeModal } from '@/components/modals/WelcomeModal';
 import {
   LayoutGrid,
@@ -393,8 +394,11 @@ export default function DashboardLayout({
     window.addEventListener('b2b_inquiry_update', updateUnread);
     window.addEventListener('storage', updateUnread);
 
-    // Light background sync every 5 seconds to catch counterparty & admin messages
+    // Light background sync every 5 seconds (paused when tab is hidden)
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
       if (company) {
         void syncWithSupabase(
           role || undefined,
@@ -567,8 +571,13 @@ export default function DashboardLayout({
       }
     };
 
-    // Auto poll at appropriate interval (25s for pending, 60s for rejected/suspended)
-    const intervalId = setInterval(pollStatus, pollIntervalMs);
+    // Auto poll at appropriate interval (paused when tab is hidden)
+    const intervalId = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      void pollStatus();
+    }, pollIntervalMs);
 
     // Poll on window focus
     const handleFocus = () => {
@@ -601,33 +610,20 @@ export default function DashboardLayout({
   const [unlockedCount, setUnlockedCount] = useState<number>(0);
 
   useEffect(() => {
-    if (!company) return;
-    const updateStats = () => {
-      try {
-        const raw = localStorage.getItem(`b2b_unlocked_leads_${company.id || 'guest'}`);
-        const list = raw ? JSON.parse(raw) : [];
-        const count = Array.isArray(list) ? list.length : 0;
-        setUnlockedCount(count);
-
-        const currentTier = ((company.membership_tier || company.tier || 'bronze') as string).toLowerCase();
-        if (currentTier === 'gold') {
-          setRemainingUnlocks(Infinity);
-        } else if (currentTier === 'silver') {
-          setRemainingUnlocks(Math.max(0, 20 - count));
-        } else {
-          setRemainingUnlocks(Math.max(0, 2 - count));
-        }
-      } catch {
-        // ignore
-      }
+    if (!company?.id) return;
+    const syncFromServer = () => {
+      const ids = getUnlockedLeadIds(company.id);
+      setUnlockedCount(ids.length);
+      const currentTier = ((company.membership_tier || company.tier || 'bronze') as string).toLowerCase() as 'bronze' | 'silver' | 'gold';
+      setRemainingUnlocks(getRemainingUnlocks(company.id, currentTier));
     };
 
-    updateStats();
-    window.addEventListener('b2b_lead_unlock_update', updateStats);
-    window.addEventListener('b2b_billing_update', updateStats);
+    void fetchUnlockState(company.id).then(syncFromServer);
+    window.addEventListener(UNLOCK_EVENT_NAME, syncFromServer);
+    window.addEventListener('b2b_billing_update', syncFromServer);
     return () => {
-      window.removeEventListener('b2b_lead_unlock_update', updateStats);
-      window.removeEventListener('b2b_billing_update', updateStats);
+      window.removeEventListener(UNLOCK_EVENT_NAME, syncFromServer);
+      window.removeEventListener('b2b_billing_update', syncFromServer);
     };
   }, [company]);
 
@@ -1007,16 +1003,7 @@ export default function DashboardLayout({
             <div>
               <div className="flex items-center gap-3">
                 <div className="relative w-9 h-9 rounded-full bg-[#0A6CFF] text-white font-extrabold text-[13px] flex items-center justify-center shrink-0 overflow-hidden border border-white/10">
-                  {company?.website && (company.website.startsWith('http') || company.website.startsWith('data:image')) ? (
-                    <Image
-                      src={company.website}
-                      alt={companyName}
-                      fill
-                      className="object-cover"
-                    />
-                  ) : (
-                    <span suppressHydrationWarning>{initials}</span>
-                  )}
+                  <span suppressHydrationWarning>{initials}</span>
                 </div>
                 <div className="min-w-0">
                   <div suppressHydrationWarning className="text-[13px] font-bold text-white leading-tight truncate">
@@ -1044,16 +1031,7 @@ export default function DashboardLayout({
                 className="relative w-9 h-9 rounded-full bg-[#0A6CFF] text-white font-extrabold text-[13px] flex items-center justify-center shrink-0 overflow-hidden border border-white/10"
                 title={`${sellerFullName} (${companyName})`}
               >
-                {company?.website && (company.website.startsWith('http') || company.website.startsWith('data:image')) ? (
-                  <Image
-                    src={company.website}
-                    alt={companyName}
-                    fill
-                    className="object-cover"
-                  />
-                ) : (
-                  <span suppressHydrationWarning>{initials}</span>
-                )}
+                <span suppressHydrationWarning>{initials}</span>
               </div>
               <button
                 type="button"
@@ -1072,7 +1050,7 @@ export default function DashboardLayout({
       {/* MAIN WHITE CANVAS CONTENT                                */}
       {/* ========================================================= */}
       <main className="flex-1 w-full min-h-0 h-full max-h-[calc(100dvh-4.5rem)] md:max-h-[calc(100vh-2rem)] lg:max-h-[calc(100vh-2.5rem)] bg-white rounded-[22px] sm:rounded-[32px] md:rounded-[36px] p-4 sm:p-6 md:p-8 lg:p-10 shadow-[0_20px_60px_rgba(0,0,0,0.35)] text-[#0B1F3A] overflow-y-auto overflow-x-hidden [scrollbar-width:thin]">
-        {isApproved ? (
+        {isApproved || ((pathname === '/dashboard/profile' || pathname?.startsWith('/dashboard/profile/')) && (isPending || isRejected)) ? (
           children
         ) : isPending ? (
           <PendingVerificationScreen

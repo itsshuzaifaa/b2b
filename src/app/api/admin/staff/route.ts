@@ -40,7 +40,7 @@ export async function GET() {
   } catch (err) {
     console.error('[GET ADMIN STAFF ERROR]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to load staff members.' },
+      { error: 'Failed to load staff members.' },
       { status: 500 }
     );
   }
@@ -185,7 +185,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.error('[POST ADMIN STAFF ERROR]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to invite staff member.' },
+      { error: 'Failed to invite staff member.' },
       { status: 500 }
     );
   }
@@ -289,7 +289,7 @@ export async function PATCH(request: NextRequest) {
   } catch (err) {
     console.error('[PATCH ADMIN STAFF ERROR]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to update staff member.' },
+      { error: 'Failed to update staff member.' },
       { status: 500 }
     );
   }
@@ -343,7 +343,7 @@ export async function DELETE(request: NextRequest) {
   } catch (err) {
     console.error('[DELETE ADMIN STAFF ERROR]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to remove staff member.' },
+      { error: 'Failed to remove staff member.' },
       { status: 500 }
     );
   }

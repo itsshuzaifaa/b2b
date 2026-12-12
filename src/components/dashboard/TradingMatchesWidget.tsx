@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useAuth } from '@/lib/auth/auth-context';
 import type { TradeMatch } from '@/lib/matching/match-types';
 import { getStoredMatches, getUserMatches, dismissMatch } from '@/lib/matching/match-types';
-import { isLeadUnlocked } from '@/lib/leads/unlock-store';
+import { isLeadUnlocked, fetchUnlockState, UNLOCK_EVENT_NAME } from '@/lib/leads/unlock-store';
 import { Skeleton } from '@/components/skeletons/Skeleton';
 import {
   Sparkles,
@@ -77,16 +77,24 @@ export function TradingMatchesWidget({
     }
   };
 
+  const [, setUnlockTick] = useState(0);
+
   useEffect(() => {
     loadMatches();
+    if (company?.id) {
+      void fetchUnlockState(company.id);
+    }
 
     const handleUpdate = () => loadMatches();
+    const handleUnlockUpdate = () => setUnlockTick((t) => t + 1);
     window.addEventListener('b2b_trade_matches_updated', handleUpdate);
     window.addEventListener('b2b_listings_updated', handleUpdate);
+    window.addEventListener(UNLOCK_EVENT_NAME, handleUnlockUpdate);
 
     return () => {
       window.removeEventListener('b2b_trade_matches_updated', handleUpdate);
       window.removeEventListener('b2b_listings_updated', handleUpdate);
+      window.removeEventListener(UNLOCK_EVENT_NAME, handleUnlockUpdate);
     };
   }, [company?.id, company?.email]);
 

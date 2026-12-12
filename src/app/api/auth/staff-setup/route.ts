@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { ADMIN_PERMISSION_GROUPS } from '@/lib/admin/permissions';
+import { ADMIN_PERMISSION_GROUPS, getFirstPermittedAdminRoute } from '@/lib/admin/permissions';
 import { findStaffInviteByToken, upsertAdminRowSafe } from '@/lib/admin/staff-store';
-import { getFirstPermittedAdminRoute } from '@/lib/admin/permissions';
+import { enforceRateLimit } from '@/lib/rate-limit';
+import { validateAvatarUpload } from '@/lib/utils/image-upload';
 
 const PERM_LABEL_MAP = new Map<string, string>(
   ADMIN_PERMISSION_GROUPS.flatMap((g) => g.permissions.map((p) => [p.key, `${g.pageLabel}: ${p.label}`]))
@@ -13,6 +14,9 @@ const PERM_LABEL_MAP = new Map<string, string>(
  * Validates a staff invitation token and returns the invited email + granted permissions.
  */
 export async function GET(request: NextRequest) {
+  const rateLimitRes = await enforceRateLimit(request, 'staff-setup');
+  if (rateLimitRes) return rateLimitRes;
+
   const token = (new URL(request.url).searchParams.get('token') || '').trim();
   if (!token) {
     return NextResponse.json({ valid: false, error: 'Missing invitation token.' }, { status: 400 });
@@ -51,6 +55,9 @@ export async function GET(request: NextRequest) {
  * Completes staff onboarding: sets name, phone, job title, optional avatar upload, and password.
  */
 export async function POST(request: NextRequest) {
+  const rateLimitRes = await enforceRateLimit(request, 'staff-setup');
+  if (rateLimitRes) return rateLimitRes;
+
   try {
     const formData = await request.formData();
     const token = String(formData.get('token') || '').trim();
@@ -89,22 +96,17 @@ export async function POST(request: NextRequest) {
 
     // Optional profile picture upload to public-assets bucket
     if (avatarFile && avatarFile.size > 0) {
-      const allowedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/gif'];
-      if (!allowedTypes.includes(avatarFile.type)) {
-        return NextResponse.json({ error: 'Profile picture must be JPG, PNG, WebP, or GIF.' }, { status: 400 });
-      }
-      if (avatarFile.size > 5 * 1024 * 1024) {
-        return NextResponse.json({ error: 'Profile picture must be under 5 MB.' }, { status: 400 });
+      const validated = await validateAvatarUpload(avatarFile);
+      if (!validated.ok) {
+        return NextResponse.json({ error: validated.error }, { status: 400 });
       }
 
-      const ext = avatarFile.name.split('.').pop()?.toLowerCase() || 'png';
-      const storagePath = `staff-avatars/${invite.user.id}-${Date.now()}.${ext}`;
-      const buffer = Buffer.from(await avatarFile.arrayBuffer());
+      const storagePath = `staff-avatars/${invite.user.id}-${Date.now()}.${validated.data.ext}`;
 
       const { error: uploadErr } = await admin.storage
         .from('public-assets')
-        .upload(storagePath, buffer, {
-          contentType: avatarFile.type,
+        .upload(storagePath, validated.data.buffer, {
+          contentType: validated.data.contentType,
           upsert: true,
         });
 
@@ -148,7 +150,8 @@ export async function POST(request: NextRequest) {
     });
 
     if (updateErr) {
-      return NextResponse.json({ error: updateErr.message || 'Failed to activate staff account.' }, { status: 400 });
+      console.error('[STAFF SETUP UPDATE ERROR]', updateErr);
+      return NextResponse.json({ error: 'Failed to activate staff account.' }, { status: 400 });
     }
 
     await upsertAdminRowSafe(
@@ -181,7 +184,7 @@ export async function POST(request: NextRequest) {
   } catch (err) {
     console.error('[POST STAFF SETUP ERROR]', err);
     return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Failed to complete staff setup.' },
+      { error: 'Failed to complete staff setup.' },
       { status: 500 }
     );
   }

@@ -178,7 +178,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[LIFECYCLE PROCESS EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Lifecycle processing failed' },
+      { success: false, error: 'Lifecycle processing failed' },
       { status: 500 }
     );
   }
@@ -266,9 +266,13 @@ export async function GET(req: NextRequest) {
       emailsSent,
     });
   } catch (err) {
-    return NextResponse.json({
-      success: false,
-      error: err instanceof Error ? err.message : 'Cron lifecycle check skipped (Supabase unavailable)',
-    });
+    console.error('[CRON LIFECYCLE EXCEPTION]', err);
+    return NextResponse.json(
+      {
+        success: false,
+        error: 'Cron lifecycle check failed',
+      },
+      { status: 500 }
+    );
   }
 }

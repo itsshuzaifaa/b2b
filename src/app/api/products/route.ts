@@ -5,6 +5,7 @@ import { requireUser, requireApprovedUser, requireAdmin } from '@/lib/auth/guard
 import type { Product } from '@/types/database';
 import { processMatchesForNewProduct } from '@/lib/matching/match-service';
 import { checkCombinedListingQuota } from '@/lib/listings/quota';
+import { enforceRateLimit } from '@/lib/rate-limit';
 
 /**
  * GET /api/products
@@ -35,7 +36,7 @@ export async function GET(req: NextRequest) {
     const showAll = searchParams.get('all') === 'true' || searchParams.get('admin') === 'true';
 
     if (showAll) {
-      const adminAuth = await requireAdmin();
+      const adminAuth = await requireAdmin('listings.view');
       if (adminAuth.errorResponse) return adminAuth.errorResponse;
     }
 
@@ -60,7 +61,7 @@ export async function GET(req: NextRequest) {
       const { data, error } = await dbQuery.range(from, to);
       if (error) {
         console.error('[GET PRODUCTS ERROR]', error.message);
-        return NextResponse.json({ success: false, error: error.message }, { status: 500 });
+        return NextResponse.json({ success: false, error: 'Failed to fetch products' }, { status: 500 });
       }
       rows = data || [];
     } else {
@@ -119,7 +120,7 @@ export async function GET(req: NextRequest) {
   } catch (err) {
     console.error('[GET PRODUCTS EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to fetch products' },
+      { success: false, error: 'Failed to fetch products' },
       { status: 500 }
     );
   }
@@ -150,6 +151,9 @@ async function getCategoriesCached(admin: any) {
 export async function POST(req: NextRequest) {
   const auth = await requireApprovedUser();
   if (auth.errorResponse) return auth.errorResponse;
+
+  const rateLimitRes = await enforceRateLimit(req, 'products', auth.company?.id || auth.user.id);
+  if (rateLimitRes) return rateLimitRes;
 
   if (!auth.isAdmin && !auth.company) {
     return NextResponse.json(
@@ -182,8 +186,12 @@ export async function POST(req: NextRequest) {
     }
 
     // Determine target company:
-    // If admin: can use body.companyId or fallback to auth.company?.id
+    // If admin: can use body.companyId or fallback to auth.company?.id (requires listings.moderate when targeting another company)
     // If non-admin: MUST use auth.company!.id (ignore any companyId passed from client)
+    if (auth.isAdmin && body.companyId && body.companyId !== auth.company?.id) {
+      const modAuth = await requireAdmin('listings.moderate');
+      if (modAuth.errorResponse) return modAuth.errorResponse;
+    }
     const effectiveCompanyId = auth.isAdmin
       ? (body.companyId || auth.company?.id)
       : auth.company!.id;
@@ -260,11 +268,15 @@ export async function POST(req: NextRequest) {
       }
 
       // Non-admin can only update products owned by their own company
-      if (!auth.isAdmin && existingProduct.company_id !== auth.company!.id) {
-        return NextResponse.json(
-          { success: false, error: 'Forbidden: You cannot modify products belonging to another company.' },
-          { status: 403 }
-        );
+      if (existingProduct.company_id !== auth.company?.id) {
+        if (!auth.isAdmin) {
+          return NextResponse.json(
+            { success: false, error: 'Forbidden: You cannot modify products belonging to another company.' },
+            { status: 403 }
+          );
+        }
+        const modAuth = await requireAdmin('listings.moderate');
+        if (modAuth.errorResponse) return modAuth.errorResponse;
       }
 
       payload.company_id = existingProduct.company_id;
@@ -348,7 +360,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[POST PRODUCT EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to save product' },
+      { success: false, error: 'Failed to save product' },
       { status: 500 }
     );
   }
@@ -364,6 +376,9 @@ export async function POST(req: NextRequest) {
 export async function PATCH(req: NextRequest) {
   const auth = await requireApprovedUser();
   if (auth.errorResponse) return auth.errorResponse;
+
+  const rateLimitRes = await enforceRateLimit(req, 'products', auth.company?.id || auth.user.id);
+  if (rateLimitRes) return rateLimitRes;
 
   if (!auth.isAdmin && !auth.company) {
     return NextResponse.json(
@@ -389,25 +404,28 @@ export async function PATCH(req: NextRequest) {
 
     const admin = createAdminClient();
 
-    // If non-admin: verify ALL target products belong to caller's company
+    // Verify ownership (non-admin) or listings.moderate permission (admin moderating other companies)
+    const { data: targetProducts, error: checkErr } = await admin
+      .from('products')
+      .select('id, company_id')
+      .in('id', targetIds);
+
+    if (checkErr) throw checkErr;
+
+    const hasOtherCompanyProduct = (targetProducts || []).some(
+      (p) => p.company_id !== auth.company?.id
+    );
+
     if (!auth.isAdmin) {
-      const { data: targetProducts, error: checkErr } = await admin
-        .from('products')
-        .select('id, company_id')
-        .in('id', targetIds);
-
-      if (checkErr) throw checkErr;
-
-      const hasUnauthorizedProduct = (targetProducts || []).some(
-        (p) => p.company_id !== auth.company!.id
-      );
-
-      if (hasUnauthorizedProduct || (targetProducts || []).length !== targetIds.length) {
+      if (hasOtherCompanyProduct || (targetProducts || []).length !== targetIds.length) {
         return NextResponse.json(
           { success: false, error: 'Forbidden: You cannot modify products belonging to another company.' },
           { status: 403 }
         );
       }
+    } else if (hasOtherCompanyProduct || !auth.company) {
+      const modAuth = await requireAdmin('listings.moderate');
+      if (modAuth.errorResponse) return modAuth.errorResponse;
     }
 
     const updatePayload: any = {
@@ -429,8 +447,9 @@ export async function PATCH(req: NextRequest) {
 
     return NextResponse.json({ success: true, count: targetIds.length });
   } catch (err) {
+    console.error('[PATCH PRODUCTS EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to update products' },
+      { success: false, error: 'Failed to update products' },
       { status: 500 }
     );
   }
@@ -459,6 +478,9 @@ export async function PUT(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   const auth = await requireApprovedUser();
   if (auth.errorResponse) return auth.errorResponse;
+
+  const rateLimitRes = await enforceRateLimit(req, 'products', auth.company?.id || auth.user.id);
+  if (rateLimitRes) return rateLimitRes;
 
   if (!auth.isAdmin && !auth.company) {
     return NextResponse.json(
@@ -490,6 +512,10 @@ export async function DELETE(req: NextRequest) {
           { status: 403 }
         );
       }
+      if (auth.isAdmin && targetCompanyId !== auth.company?.id) {
+        const modAuth = await requireAdmin('listings.moderate');
+        if (modAuth.errorResponse) return modAuth.errorResponse;
+      }
 
       const effectiveCompId = auth.isAdmin ? targetCompanyId : auth.company!.id;
       const { error, count } = await admin
@@ -517,26 +543,28 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Product ID or IDs required' }, { status: 400 });
     }
 
-    // If non-admin: verify ALL target products belong to caller's company!
+    // Verify ownership (non-admin) or listings.moderate permission (admin moderating other companies)
+    const { data: targetProducts, error: fetchErr } = await admin
+      .from('products')
+      .select('id, company_id')
+      .in('id', idsToDelete);
+
+    if (fetchErr) throw fetchErr;
+
+    const hasOtherCompanyProduct = (targetProducts || []).some(
+      (p) => p.company_id !== auth.company?.id
+    );
+
     if (!auth.isAdmin) {
-      const { data: targetProducts, error: fetchErr } = await admin
-        .from('products')
-        .select('id, company_id')
-        .in('id', idsToDelete);
-
-      if (fetchErr) throw fetchErr;
-
-      // If any product belongs to another company or wasn't found, deny
-      const hasOtherCompanyProduct = (targetProducts || []).some(
-        (p) => p.company_id !== auth.company!.id
-      );
-
       if (hasOtherCompanyProduct || (targetProducts || []).length === 0) {
         return NextResponse.json(
           { success: false, error: 'Forbidden: You cannot delete products belonging to another company.' },
           { status: 403 }
         );
       }
+    } else if (hasOtherCompanyProduct || !auth.company) {
+      const modAuth = await requireAdmin('listings.moderate');
+      if (modAuth.errorResponse) return modAuth.errorResponse;
     }
 
     let deleteQuery = admin.from('products').delete().in('id', idsToDelete);
@@ -549,8 +577,9 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true, count: count ?? idsToDelete.length });
   } catch (err) {
+    console.error('[DELETE PRODUCT EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to delete product' },
+      { success: false, error: 'Failed to delete product' },
       { status: 500 }
     );
   }

@@ -120,11 +120,11 @@ export function Footer() {
         </div>
 
         {/* Thin divider above the legal line */}
-        <div className="mt-14 pt-8 border-t border-white/10 text-[13px] text-[#5B6B82] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="mt-14 pt-8 border-t border-white/10 text-[13px] text-[#9FB0C7] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <p>
             &copy; 2026 B2B LINK OÜ. The verified global wholesale trading and Want-To-Buy demand network. 0% transaction commission.
           </p>
-          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[12px] text-[#8A9BB0]">
+          <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2 text-[12px] text-[#B7C4D8]">
             <Link href="/terms-and-conditions" className="hover:text-white transition-colors">
               Terms &amp; Conditions
             </Link>
@@ -149,7 +149,7 @@ export function Footer() {
               Cookie Preferences
             </button>
             <span>&bull;</span>
-            <span className="text-[#5B6B82]">Parties conduct their own due diligence.</span>
+            <span className="text-[#9FB0C7]">Parties conduct their own due diligence.</span>
           </div>
         </div>
       </div>

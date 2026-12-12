@@ -8,20 +8,25 @@ const redis = new Redis({
 });
 
 /**
- * Extracts client IP from standard reverse-proxy headers.
+ * Extracts client IP from reverse-proxy headers, preferring platform-injected
+ * headers over client-modifiable x-forwarded-for.
  */
 export function getClientIp(req: NextRequest): string {
-  const forwarded = req.headers.get('x-forwarded-for');
-  if (forwarded) {
-    return forwarded.split(',')[0].trim();
+  const vercelIp = req.headers.get('x-vercel-forwarded-for');
+  if (vercelIp) {
+    return vercelIp.split(',')[0].trim();
+  }
+  const cfConnectingIp = req.headers.get('cf-connecting-ip');
+  if (cfConnectingIp) {
+    return cfConnectingIp.trim();
   }
   const realIp = req.headers.get('x-real-ip');
   if (realIp) {
     return realIp.trim();
   }
-  const cfConnectingIp = req.headers.get('cf-connecting-ip');
-  if (cfConnectingIp) {
-    return cfConnectingIp.trim();
+  const forwarded = req.headers.get('x-forwarded-for');
+  if (forwarded) {
+    return forwarded.split(',')[0].trim();
   }
   return '127.0.0.1';
 }
@@ -80,6 +85,36 @@ const limiters = {
     limiter: Ratelimit.slidingWindow(3, '15 m'),
     prefix: 'rl:delete_account',
   }),
+  'staff-setup': new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(10, '15 m'),
+    prefix: 'rl:staff_setup',
+  }),
+  'dispatch-kyc': new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(5, '10 m'),
+    prefix: 'rl:dispatch_kyc',
+  }),
+  inquiries: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(60, '1 m'),
+    prefix: 'rl:inquiries',
+  }),
+  products: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(60, '1 m'),
+    prefix: 'rl:products',
+  }),
+  matches: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(20, '1 m'),
+    prefix: 'rl:matches',
+  }),
+  unlocks: new Ratelimit({
+    redis,
+    limiter: Ratelimit.slidingWindow(30, '1 m'),
+    prefix: 'rl:unlocks',
+  }),
 };
 
 export type RateLimitedRoute = keyof typeof limiters;
@@ -93,6 +128,7 @@ const AUTH_AND_OTP_ROUTES: Set<RateLimitedRoute> = new Set([
   'lookup-username',
   'check-username',
   'delete-account',
+  'staff-setup',
 ]);
 
 /**

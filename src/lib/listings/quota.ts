@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { TIER_LIMITS, type MembershipTier } from '@/types/database';
+import { isValidUuid, quotePostgrestValue } from '@/lib/supabase/filter-utils';
 
 export interface CombinedQuotaResult {
   allowed: boolean;
@@ -62,12 +63,13 @@ export async function checkCombinedListingQuota(
       .select('*', { count: 'exact', head: true })
       .eq('status', 'open');
 
-    if (params.userId && normalizedEmail) {
+    const validUserId = isValidUuid(params.userId) ? params.userId : null;
+    if (validUserId && normalizedEmail) {
       wtbQuery = wtbQuery.or(
-        `buyer_user_id.eq.${params.userId},buyer_email.ilike.${normalizedEmail}`
+        `buyer_user_id.eq.${validUserId},buyer_email.ilike.${quotePostgrestValue(normalizedEmail)}`
       );
-    } else if (params.userId) {
-      wtbQuery = wtbQuery.eq('buyer_user_id', params.userId);
+    } else if (validUserId) {
+      wtbQuery = wtbQuery.eq('buyer_user_id', validUserId);
     } else {
       wtbQuery = wtbQuery.ilike('buyer_email', normalizedEmail);
     }

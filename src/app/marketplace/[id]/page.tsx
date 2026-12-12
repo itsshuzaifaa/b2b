@@ -11,9 +11,11 @@ import { UpgradeMembershipModal } from '@/components/modals/UpgradeMembershipMod
 import { startMarketplaceInquiry } from '@/lib/messaging/messaging-store';
 import {
   isLeadUnlocked,
-  unlockLead,
+  unlockLeadOnServer,
   getRemainingUnlocks,
   getUnlockedLeadIds,
+  fetchUnlockState,
+  UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
 import type { Product, MembershipTier } from '@/types/database';
 import {
@@ -59,8 +61,11 @@ function ProductDetailContent() {
 
   useEffect(() => {
     refreshUnlocked();
-    window.addEventListener('b2b_lead_unlock_update', refreshUnlocked);
-    return () => window.removeEventListener('b2b_lead_unlock_update', refreshUnlocked);
+    if (company?.id) {
+      void fetchUnlockState(company.id).then(refreshUnlocked);
+    }
+    window.addEventListener(UNLOCK_EVENT_NAME, refreshUnlocked);
+    return () => window.removeEventListener(UNLOCK_EVENT_NAME, refreshUnlocked);
   }, [company]);
 
   useEffect(() => {
@@ -99,7 +104,7 @@ function ProductDetailContent() {
           (company?.id ? isLeadUnlocked(company.id, product.id) : false)))
   );
 
-  const handleInquire = () => {
+  const handleInquire = async () => {
     if (!product) return;
     if (!isLoggedIn || !company) {
       router.push(`/register?redirect=/marketplace/${productId}`);
@@ -111,23 +116,26 @@ function ProductDetailContent() {
       return;
     }
 
-    // Attempt to unlock lead
-    if (remainingUnlocks > 0 || tier === 'gold') {
-      const res = unlockLead(company.id, product.id, tier);
-      if (res.success) {
-        setUnlockFeedback(
-          `Supplier contact unlocked! (${
-            res.remaining === Infinity ? 'Unlimited' : `${res.remaining} remaining`
-          })`
-        );
-        setTimeout(() => setUnlockFeedback(null), 3500);
-        refreshUnlocked();
-        setInquiryOpen(true);
-      } else {
-        setUpgradeModalOpen(true);
-      }
-    } else {
+    // Attempt to unlock lead on server
+    const res = await unlockLeadOnServer({
+      companyId: company.id,
+      targetId: product.id,
+      targetType: 'product',
+    });
+    if (res.success) {
+      setUnlockFeedback(
+        `Supplier contact unlocked! (${
+          res.remaining === Infinity ? 'Unlimited' : `${res.remaining} remaining`
+        })`
+      );
+      setTimeout(() => setUnlockFeedback(null), 3500);
+      refreshUnlocked();
+      setInquiryOpen(true);
+    } else if (res.code === 'QUOTA_EXHAUSTED') {
       setUpgradeModalOpen(true);
+    } else {
+      setUnlockFeedback(res.error || 'Failed to unlock supplier contact.');
+      setTimeout(() => setUnlockFeedback(null), 3500);
     }
   };
 

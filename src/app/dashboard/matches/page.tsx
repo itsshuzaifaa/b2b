@@ -9,9 +9,11 @@ import { getUserMatches, dismissMatch } from '@/lib/matching/match-types';
 import { ALL_TRADING_BOARD_ITEMS, type TradingBoardItem } from '@/lib/trading-board-data';
 import {
   isLeadUnlocked,
-  unlockLead,
+  unlockLeadOnServer,
   getRemainingUnlocks,
   getUnlockedLeadIds,
+  fetchUnlockState,
+  UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
 import { submitQuotation } from '@/lib/actions/quotations';
 import { dispatchWtbLeadToBuyerDashboard } from '@/lib/messaging/messaging-store';
@@ -129,8 +131,17 @@ function MatchingStockContent() {
 
   const remainingUnlocks = companyId ? getRemainingUnlocks(companyId, currentTier) : 0;
   const unlockedLeadIds = useMemo(() => {
+    void unlockTrigger;
     return companyId ? getUnlockedLeadIds(companyId) : [];
   }, [companyId, unlockTrigger]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    void fetchUnlockState(companyId);
+    const onUnlockUpdate = () => setUnlockTrigger((prev) => prev + 1);
+    window.addEventListener(UNLOCK_EVENT_NAME, onUnlockUpdate);
+    return () => window.removeEventListener(UNLOCK_EVENT_NAME, onUnlockUpdate);
+  }, [companyId]);
 
   // Load and synthesize smart matches from server & active listings
   const loadMatches = async () => {
@@ -325,19 +336,43 @@ function MatchingStockContent() {
   };
 
   // Handle lead unlock
-  const handleUnlockMatch = (match: TradeMatch) => {
+  const handleUnlockMatch = async (match: TradeMatch) => {
     if (!companyId) {
       alert('Please log in to unlock counterparty details.');
       return;
     }
 
-    const res = unlockLead(companyId, match.id, currentTier);
+    const res = await unlockLeadOnServer({
+      companyId,
+      targetId: match.id,
+      targetType: 'match',
+      wtbId: match.wtbId,
+      wtsProductId: match.wtsProductId,
+    });
     if (res.success) {
+      if (res.contact) {
+        setMatches((prev) =>
+          prev.map((m) => {
+            if (m.id !== match.id) return m;
+            const isSeller = m.sellerCompanyId === companyId;
+            return {
+              ...m,
+              buyerEmail: isSeller ? (res.contact?.email ?? m.buyerEmail) : m.buyerEmail,
+              buyerPhone: isSeller ? (res.contact?.phone ?? m.buyerPhone) : m.buyerPhone,
+              sellerEmail: !isSeller ? (res.contact?.email ?? m.sellerEmail) : m.sellerEmail,
+              sellerPhone: !isSeller ? (res.contact?.phone ?? m.sellerPhone) : m.sellerPhone,
+            };
+          })
+        );
+      }
       setFeedbackNotice(`Successfully unlocked match & counterparty details! You can now view the product and send an official quotation.`);
       setTimeout(() => setFeedbackNotice(null), 5000);
       setUnlockTrigger((prev) => prev + 1);
-    } else {
+    } else if (res.code === 'QUOTA_EXHAUSTED') {
       setUpgradeModalOpen(true);
+    } else {
+      setFeedbackNotice(res.error || 'Failed to unlock contact. Please try again.');
+      setTimeout(() => setFeedbackNotice(null), 5000);
     }
   };
 
@@ -345,7 +380,7 @@ function MatchingStockContent() {
   const handleOpenQuoteModal = (match: TradeMatch) => {
     // If not unlocked yet, prompt unlock first
     if (!checkIsUnlocked(match)) {
-      handleUnlockMatch(match);
+      void handleUnlockMatch(match);
       return;
     }
 

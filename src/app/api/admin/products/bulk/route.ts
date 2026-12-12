@@ -201,7 +201,7 @@ export async function POST(req: NextRequest) {
 
         if (insertError) {
           console.error('[ADMIN BULK CSV SELL INSERT ERROR]', insertError.message);
-          return NextResponse.json({ success: false, error: insertError.message }, { status: 500 });
+          return NextResponse.json({ success: false, error: 'Failed to import sell products' }, { status: 500 });
         }
 
         insertedSellCount += inserted ? inserted.length : chunk.length;
@@ -288,7 +288,7 @@ export async function POST(req: NextRequest) {
 
         if (insertResult.error) {
           console.error('[ADMIN BULK CSV BUY INSERT ERROR]', insertResult.error.message);
-          return NextResponse.json({ success: false, error: insertResult.error.message }, { status: 500 });
+          return NextResponse.json({ success: false, error: 'Failed to import buy requests' }, { status: 500 });
         }
 
         insertedBuyCount += insertResult.data ? insertResult.data.length : chunk.length;
@@ -325,7 +325,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('[ADMIN BULK CSV EXCEPTION]', err);
     return NextResponse.json(
-      { success: false, error: err instanceof Error ? err.message : 'Failed to import bulk products' },
+      { success: false, error: 'Failed to import bulk products' },
       { status: 500 }
     );
   }
