@@ -80,6 +80,7 @@ function SiteAdminMessagesContent() {
 
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const hasInitializedRef = useRef(false);
+  const handledMissingTargetRef = useRef<string | null>(null);
 
   // Requirement 07: Hide automated onboarding welcome messages sent by Jeff to reduce clutter
   const isAutomatedWelcomeThread = (c: InquiryConversation) => {
@@ -103,21 +104,80 @@ function SiteAdminMessagesContent() {
     return Boolean(isWelcomeTitleOrText && !hasUserReplied && (c.messages?.length || 0) <= 1);
   };
 
+  // Requirement 05: Separate Admin Support from Buyer-Seller trade chats
+  const isTradeChat = (c: InquiryConversation) => {
+    // If it is NOT seller_admin AND NOT broadcast, it is a buyer <-> seller trade inquiry!
+    return c.type !== 'seller_admin' && c.type !== 'broadcast' && c.status !== 'broadcast_seller' && c.status !== 'broadcast_buyer';
+  };
+
+  const findConversationByTarget = (list: InquiryConversation[], idOrCompany: string) => {
+    const clean = idOrCompany.trim().toLowerCase();
+    return (
+      list.find((c) => c.id === idOrCompany) ||
+      list.find(
+        (c) =>
+          c.type === 'seller_admin' &&
+          (c.sellerCompanyId === idOrCompany || c.buyerEmail?.toLowerCase() === clean)
+      ) ||
+      list.find(
+        (c) => c.sellerCompanyId === idOrCompany || c.buyerEmail?.toLowerCase() === clean
+      ) ||
+      null
+    );
+  };
+
   const loadData = () => {
     const all = getStoredConversations();
     setConversations(all);
     const valid = all.filter((c) => !isAutomatedWelcomeThread(c));
+
+    if (targetId) {
+      const matched = findConversationByTarget(valid, targetId);
+      if (matched) {
+        hasInitializedRef.current = true;
+        setMainTab(isTradeChat(matched) ? 'buyer_seller_chats' : 'admin_desk');
+        setSubFilter('all');
+        setActiveConversationId(matched.id);
+        setMobileActiveView('chat');
+        return valid;
+      }
+    }
+
     if (!hasInitializedRef.current && valid.length > 0) {
       hasInitializedRef.current = true;
-      setActiveConversationId(targetId || valid[0].id);
+      setActiveConversationId(valid[0].id);
     }
+    return valid;
   };
 
   const doSync = async () => {
     try {
       await syncWithSupabase('admin');
-      loadData();
+      const valid = loadData();
       setLoadError(null);
+
+      if (targetId && handledMissingTargetRef.current !== targetId) {
+        const matched = findConversationByTarget(valid, targetId);
+        if (!matched) {
+          handledMissingTargetRef.current = targetId;
+          setShowDirectSellerModal(true);
+          setLoadingSellers(true);
+          setDirectMsgError(null);
+          setDirectMsgSuccess(null);
+          const sellers = await fetchAllSellersForAdmin();
+          setRegisteredSellers(sellers);
+          const targetSeller = sellers.find(
+            (s) =>
+              s.id === targetId ||
+              s.user_id === targetId ||
+              s.contact_email?.toLowerCase() === targetId.toLowerCase()
+          );
+          if (targetSeller) {
+            setSelectedSeller(targetSeller);
+          }
+          setLoadingSellers(false);
+        }
+      }
     } catch {
       setLoadError('Failed to synchronize conversations with the server.');
     }
@@ -142,15 +202,16 @@ function SiteAdminMessagesContent() {
 
   useEffect(() => {
     if (targetId) {
-      setActiveConversationId(targetId);
+      const valid = conversations.filter((c) => !isAutomatedWelcomeThread(c));
+      const matched = findConversationByTarget(valid, targetId);
+      if (matched) {
+        setMainTab(isTradeChat(matched) ? 'buyer_seller_chats' : 'admin_desk');
+        setSubFilter('all');
+        setActiveConversationId(matched.id);
+        setMobileActiveView('chat');
+      }
     }
-  }, [targetId]);
-
-  // Requirement 05: Separate Admin Support from Buyer-Seller trade chats
-  const isTradeChat = (c: InquiryConversation) => {
-    // If it is NOT seller_admin AND NOT broadcast, it is a buyer <-> seller trade inquiry!
-    return c.type !== 'seller_admin' && c.type !== 'broadcast' && c.status !== 'broadcast_seller' && c.status !== 'broadcast_buyer';
-  };
+  }, [targetId, conversations]);
 
   const cleanConversations = useMemo(() => {
     return conversations.filter((c) => !isAutomatedWelcomeThread(c));
@@ -306,6 +367,7 @@ function SiteAdminMessagesContent() {
         setDirectMsgSuccess(null);
         setMainTab('admin_desk');
         setActiveConversationId(conv.id);
+        setMobileActiveView('chat');
         loadData();
       }, 700);
     } else {

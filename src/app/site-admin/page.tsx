@@ -5,11 +5,11 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { AnimatedNumber } from '@/components/ui/AnimatedNumber';
 import {
-  broadcastMessageToAllSellers,
   type AdminClientAccount,
   type AdminPaymentRecord,
   type CustomerQuery,
 } from '@/lib/admin/admin-store';
+import { broadcastToTargetAudience } from '@/lib/messaging/messaging-store';
 import {
   Users,
   CreditCard,
@@ -42,7 +42,11 @@ export default function SiteAdminOverviewPage() {
 
   // Broadcast modal
   const [showBroadcastModal, setShowBroadcastModal] = useState(false);
+  const [broadcastTitle, setBroadcastTitle] = useState('Platform Announcement');
+  const [broadcastTarget, setBroadcastTarget] = useState<'all' | 'seller' | 'buyer' | 'free' | 'silver' | 'gold'>('all');
   const [broadcastText, setBroadcastText] = useState('');
+  const [isBroadcasting, setIsBroadcasting] = useState(false);
+  const [broadcastError, setBroadcastError] = useState<string | null>(null);
   const [broadcastSuccess, setBroadcastSuccess] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const inFlightRef = useRef(false);
@@ -195,14 +199,42 @@ export default function SiteAdminOverviewPage() {
 
   const newQueries: CustomerQuery[] = uniqueQueries.filter((q: CustomerQuery) => q.status === 'new');
 
-  const handleSendBroadcast = (e: React.FormEvent) => {
+  const handleSendBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!broadcastText.trim()) return;
-    const sentCount = broadcastMessageToAllSellers(broadcastText.trim());
-    setBroadcastSuccess(`Broadcast successfully dispatched to ${sentCount} registered traders!`);
+    if (!broadcastText.trim() || isBroadcasting) return;
+
+    setIsBroadcasting(true);
+    setBroadcastError(null);
+    const conv = await broadcastToTargetAudience(
+      broadcastTitle.trim() || 'Platform Announcement',
+      broadcastText.trim(),
+      broadcastTarget,
+      'Platform Administrator (Executive Desk)',
+      'ae387ff9-9c5a-4cb5-a74c-cb7d68baebc6'
+    );
+    setIsBroadcasting(false);
+
+    if (!conv) {
+      setBroadcastError('Failed to dispatch broadcast. Please verify admin permissions and try again.');
+      return;
+    }
+
+    const targetLabel =
+      broadcastTarget === 'all'
+        ? 'all registered members'
+        : broadcastTarget === 'free'
+        ? 'all Bronze (Free) members'
+        : broadcastTarget === 'silver'
+        ? 'all Silver members'
+        : broadcastTarget === 'gold'
+        ? 'all Gold members'
+        : `all registered ${broadcastTarget}s`;
+
+    setBroadcastSuccess(`Broadcast successfully dispatched to ${targetLabel}!`);
     setTimeout(() => {
       setShowBroadcastModal(false);
       setBroadcastSuccess(null);
+      setBroadcastError(null);
       setBroadcastText('');
     }, 1800);
   };
@@ -648,6 +680,42 @@ export default function SiteAdminOverviewPage() {
               </div>
             ) : (
               <form onSubmit={handleSendBroadcast} className="mt-5 space-y-4">
+                {broadcastError && (
+                  <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[12.5px] font-semibold">
+                    {broadcastError}
+                  </div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#0B1F3A] mb-1 uppercase tracking-wider">
+                      Audience
+                    </label>
+                    <select
+                      value={broadcastTarget}
+                      onChange={(e) => setBroadcastTarget(e.target.value as any)}
+                      className="w-full px-3 py-2 text-[13px] font-semibold bg-[#F8FAFC] border border-[#EAEFF6] rounded-xl text-[#0B1F3A] focus:outline-none focus:border-[#0A6CFF]"
+                    >
+                      <option value="all">All Members</option>
+                      <option value="seller">Sellers Only</option>
+                      <option value="buyer">Buyers Only</option>
+                      <option value="free">Bronze (Free) Tier</option>
+                      <option value="silver">Silver Tier</option>
+                      <option value="gold">Gold Tier</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-[#0B1F3A] mb-1 uppercase tracking-wider">
+                      Subject
+                    </label>
+                    <input
+                      type="text"
+                      value={broadcastTitle}
+                      onChange={(e) => setBroadcastTitle(e.target.value)}
+                      placeholder="Platform Announcement"
+                      className="w-full px-3 py-2 text-[13px] bg-[#F8FAFC] border border-[#EAEFF6] rounded-xl text-[#0B1F3A] focus:outline-none focus:border-[#0A6CFF]"
+                    />
+                  </div>
+                </div>
                 <div>
                   <label className="block text-[12px] font-bold text-[#0B1F3A] mb-1.5 uppercase tracking-wider">
                     Broadcast Announcement
@@ -672,10 +740,11 @@ export default function SiteAdminOverviewPage() {
                   </button>
                   <button
                     type="submit"
-                    className="px-6 py-2.5 rounded-full bg-[#0A6CFF] hover:bg-[#0857cf] text-white font-bold text-[13px] transition cursor-pointer shadow-xs flex items-center gap-1.5"
+                    disabled={isBroadcasting}
+                    className="px-6 py-2.5 rounded-full bg-[#0A6CFF] hover:bg-[#0857cf] disabled:opacity-60 text-white font-bold text-[13px] transition cursor-pointer shadow-xs flex items-center gap-1.5"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send Announcement</span>
+                    <span>{isBroadcasting ? 'Dispatching...' : 'Send Announcement'}</span>
                   </button>
                 </div>
               </form>
