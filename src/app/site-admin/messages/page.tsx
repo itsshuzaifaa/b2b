@@ -39,9 +39,25 @@ import {
   Store,
   Layers,
   ChevronLeft,
+  Pin,
+  PinOff,
 } from 'lucide-react';
 
 const ADMIN_COMPANY_ID = 'ae387ff9-9c5a-4cb5-a74c-cb7d68baebc6';
+const PINNED_CHATS_STORAGE_KEY = 'b2b_admin_pinned_chats_v1';
+const MAX_PINNED_CHATS = 3;
+
+function getConversationLatestMs(c: InquiryConversation): number {
+  const msgs = c.messages || [];
+  let maxMs = 0;
+  for (const m of msgs) {
+    const t = Date.parse(m.timestamp || '');
+    if (!Number.isNaN(t) && t > maxMs) maxMs = t;
+  }
+  if (maxMs > 0) return maxMs;
+  const createdMs = Date.parse((c as unknown as { createdAt?: string }).createdAt || '');
+  return Number.isNaN(createdMs) ? 0 : createdMs;
+}
 
 function SiteAdminMessagesContent() {
   const searchParams = useSearchParams();
@@ -57,7 +73,18 @@ function SiteAdminMessagesContent() {
   const [subFilter, setSubFilter] = useState<'all' | 'direct' | 'broadcast'>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [replyText, setReplyText] = useState('');
+  const [isSendingReply, setIsSendingReply] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [pinnedChatIds, setPinnedChatIds] = useState<string[]>(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem(PINNED_CHATS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.slice(0, MAX_PINNED_CHATS) : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Broadcast modal state
   const [showBroadcastModal, setShowBroadcastModal] = useState(false);
@@ -227,8 +254,32 @@ function SiteAdminMessagesContent() {
 
   const currentList = mainTab === 'admin_desk' ? adminConversations : tradeConversations;
 
+  const togglePinChat = (convId: string, e?: React.MouseEvent) => {
+    e?.stopPropagation();
+    setPinnedChatIds((prev) => {
+      const isAlreadyPinned = prev.includes(convId);
+      let next: string[];
+      if (isAlreadyPinned) {
+        next = prev.filter((id) => id !== convId);
+      } else {
+        if (prev.length >= MAX_PINNED_CHATS) {
+          setBroadcastNotice(`You can pin up to ${MAX_PINNED_CHATS} chats at a time. Unpin one first.`);
+          setTimeout(() => setBroadcastNotice(null), 3500);
+          return prev;
+        }
+        next = [convId, ...prev];
+      }
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(PINNED_CHATS_STORAGE_KEY, JSON.stringify(next));
+        } catch {}
+      }
+      return next;
+    });
+  };
+
   const filteredConversations = useMemo(() => {
-    return currentList.filter((c: InquiryConversation) => {
+    const filtered = currentList.filter((c: InquiryConversation) => {
       // Subfilter in admin desk
       if (mainTab === 'admin_desk') {
         if (subFilter === 'direct' && c.type !== 'seller_admin') return false;
@@ -245,7 +296,15 @@ function SiteAdminMessagesContent() {
         c.lastMessageText.toLowerCase().includes(q)
       );
     });
-  }, [currentList, mainTab, subFilter, searchQuery]);
+
+    // Sort: Pinned chats first (up to 3), then most recent message on top
+    return [...filtered].sort((a, b) => {
+      const aPinned = pinnedChatIds.includes(a.id);
+      const bPinned = pinnedChatIds.includes(b.id);
+      if (aPinned !== bPinned) return aPinned ? -1 : 1;
+      return getConversationLatestMs(b) - getConversationLatestMs(a);
+    });
+  }, [currentList, mainTab, subFilter, searchQuery, pinnedChatIds]);
 
   const activeConv =
     filteredConversations.find(
@@ -289,7 +348,7 @@ function SiteAdminMessagesContent() {
 
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!replyText.trim() || !activeConv) return;
+    if (!replyText.trim() || !activeConv || isSendingReply) return;
 
     const senderRole = 'admin';
     const senderName = 'Platform Administrator (Executive Desk)';
@@ -297,8 +356,13 @@ function SiteAdminMessagesContent() {
 
     const textToSend = replyText.trim();
     setReplyText('');
-    await sendInquiryMessageAsync(activeConv.id, senderRole, senderName, senderId, textToSend);
-    loadData();
+    setIsSendingReply(true);
+    try {
+      await sendInquiryMessageAsync(activeConv.id, senderRole, senderName, senderId, textToSend);
+      loadData();
+    } finally {
+      setIsSendingReply(false);
+    }
   };
 
   const handleSendBroadcast = async (e: React.FormEvent) => {
@@ -559,6 +623,7 @@ function SiteAdminMessagesContent() {
               filteredConversations.map((conv: InquiryConversation) => {
                 const isSelected = conv.id === activeConv?.id;
                 const isTrade = isTradeChat(conv);
+                const isPinned = pinnedChatIds.includes(conv.id);
 
                 return (
                   <div
@@ -570,6 +635,8 @@ function SiteAdminMessagesContent() {
                     className={`p-3.5 cursor-pointer transition flex items-start gap-3 select-none ${
                       isSelected
                         ? 'bg-blue-50/70 border-l-4 border-[#0A6CFF]'
+                        : isPinned
+                        ? 'bg-amber-50/35 hover:bg-amber-50/60 border-l-4 border-amber-400'
                         : 'hover:bg-slate-50 border-l-4 border-transparent'
                     }`}
                   >
@@ -595,16 +662,38 @@ function SiteAdminMessagesContent() {
                     {/* Meta */}
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-1 mb-0.5">
-                        <span className="font-black text-xs text-slate-900 truncate">
-                          {isTrade
-                            ? conv.buyerCompanyName
-                            : conv.sellerCompanyId === ADMIN_COMPANY_ID
-                            ? `${conv.buyerCompanyName} (${conv.buyerContactName || conv.buyerEmail})`
-                            : `${conv.sellerCompanyName} (${conv.sellerContactName || conv.sellerContactEmail})`}
+                        <span className="font-black text-xs text-slate-900 truncate flex items-center gap-1.5">
+                          {isPinned && (
+                            <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[9px] font-black shrink-0">
+                              <Pin className="w-2.5 h-2.5" />
+                              PINNED
+                            </span>
+                          )}
+                          <span className="truncate">
+                            {isTrade
+                              ? conv.buyerCompanyName
+                              : conv.sellerCompanyId === ADMIN_COMPANY_ID
+                              ? `${conv.buyerCompanyName} (${conv.buyerContactName || conv.buyerEmail})`
+                              : `${conv.sellerCompanyName} (${conv.sellerContactName || conv.sellerContactEmail})`}
+                          </span>
                         </span>
-                        <span className="text-[10px] text-slate-400 shrink-0 font-medium">
-                          {conv.lastMessageTime}
-                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <span className="text-[10px] text-slate-400 font-medium">
+                            {conv.lastMessageTime}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={(e) => togglePinChat(conv.id, e)}
+                            title={isPinned ? 'Unpin chat' : `Pin chat (${pinnedChatIds.length}/${MAX_PINNED_CHATS})`}
+                            className={`p-1 rounded-md transition cursor-pointer ${
+                              isPinned
+                                ? 'text-amber-600 bg-amber-100/80 hover:bg-amber-200/80'
+                                : 'text-slate-300 hover:text-amber-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {isPinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+                          </button>
+                        </div>
                       </div>
 
                       <div className="text-[11px] font-bold text-slate-700 truncate">
@@ -694,6 +783,32 @@ function SiteAdminMessagesContent() {
                     </div>
                   </div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => togglePinChat(activeConv.id)}
+                  title={
+                    pinnedChatIds.includes(activeConv.id)
+                      ? 'Unpin this chat'
+                      : `Pin chat (${pinnedChatIds.length}/${MAX_PINNED_CHATS})`
+                  }
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-bold border transition shrink-0 cursor-pointer ${
+                    pinnedChatIds.includes(activeConv.id)
+                      ? 'bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100'
+                      : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                  }`}
+                >
+                  {pinnedChatIds.includes(activeConv.id) ? (
+                    <>
+                      <PinOff className="w-3.5 h-3.5" />
+                      <span>Pinned</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pin className="w-3.5 h-3.5" />
+                      <span>Pin ({pinnedChatIds.length}/{MAX_PINNED_CHATS})</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               {/* Chat Messages Log */}
@@ -757,11 +872,11 @@ function SiteAdminMessagesContent() {
                 />
                 <button
                   type="submit"
-                  disabled={!replyText.trim()}
+                  disabled={!replyText.trim() || isSendingReply}
                   className="bg-[#0A6CFF] hover:bg-[#0857cf] text-white font-bold text-xs px-5 py-2.5 rounded-full transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shrink-0"
                 >
                   <Send className="w-3.5 h-3.5" />
-                  <span>Send</span>
+                  <span>{isSendingReply ? 'Sending...' : 'Send'}</span>
                 </button>
               </form>
             </>

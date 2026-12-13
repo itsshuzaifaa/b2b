@@ -1088,7 +1088,11 @@ export async function POST(req: NextRequest) {
         : (isSeller || isSellerEmail ? 'seller' : 'buyer');
 
       const existingMessages = parseMessagesFromRow(row.message, row as unknown as RawInquiryRow);
-      const newChatMessage: ChatMessage = {
+      const duplicateMsg = message.id
+        ? existingMessages.find((m) => m.id === message.id)
+        : undefined;
+
+      const newChatMessage: ChatMessage = duplicateMsg || {
         id: message.id || `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         senderId: effectiveSenderId,
         senderName: effectiveSenderName,
@@ -1099,7 +1103,9 @@ export async function POST(req: NextRequest) {
         isBroadcast: Boolean(message.isBroadcast),
       };
 
-      existingMessages.push(newChatMessage);
+      if (!duplicateMsg) {
+        existingMessages.push(newChatMessage);
+      }
 
       const { data: updatedRowData, error: updateErr } = await supabase
         .from('product_inquiries')

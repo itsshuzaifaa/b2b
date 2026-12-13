@@ -391,13 +391,13 @@ export function getConversationsForUser(company: Company | null): InquiryConvers
 }
 
 // Send a new message inside a conversation (optimistic + instant broadcast + Supabase persist)
-export function sendInquiryMessage(
+function appendLocalMessage(
   conversationId: string,
   senderRole: 'buyer' | 'seller' | 'admin',
   senderName: string,
   senderId: string,
   text: string
-): InquiryConversation | null {
+): { conv: InquiryConversation; newMsg: ChatMessage } | null {
   const all = getStoredConversations();
   const conv = all.find((c) => c.id === conversationId);
   if (!conv || !text.trim()) return null;
@@ -433,6 +433,19 @@ export function sendInquiryMessage(
 
   // Save with isSentByLocalUser = true so sender's own window won't pop up toast
   saveStoredConversations(all, newMsg, conv, true);
+  return { conv, newMsg };
+}
+
+export function sendInquiryMessage(
+  conversationId: string,
+  senderRole: 'buyer' | 'seller' | 'admin',
+  senderName: string,
+  senderId: string,
+  text: string
+): InquiryConversation | null {
+  const appended = appendLocalMessage(conversationId, senderRole, senderName, senderId, text);
+  if (!appended) return null;
+  const { conv, newMsg } = appended;
 
   // Background persist to Supabase
   void (async () => {
@@ -476,11 +489,11 @@ export async function sendInquiryMessageAsync(
   senderId: string,
   text: string
 ): Promise<InquiryConversation | null> {
-  const conv = sendInquiryMessage(conversationId, senderRole, senderName, senderId, text);
-  if (!conv) return null;
+  const appended = appendLocalMessage(conversationId, senderRole, senderName, senderId, text);
+  if (!appended) return null;
+  const { conv, newMsg: lastMsg } = appended;
 
   try {
-    const lastMsg = conv.messages[conv.messages.length - 1];
     const res = await fetch('/api/inquiries', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
