@@ -9,11 +9,17 @@ export interface CampaignLead {
   company_name: string;
   role: 'buyer' | 'seller';
   membership_tier: string;
+  listings_count?: number;
   country?: string;
   status: 'active' | 'subscribed' | 'unsubscribed';
   source: 'registration' | 'manual' | 'wtb_request';
   tags: string[];
   created_at: string;
+}
+
+export interface CampaignSyncStatus {
+  isSynced: boolean;
+  pendingCount: number;
 }
 
 // Clean phone number for WhatsApp international standard
@@ -38,14 +44,40 @@ const CAMPAIGN_LEADS_FALLBACK: CampaignLead[] = [];
 export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
   try {
     const supabase = createAdminClient();
-    const { data: companies, error } = await supabase
-      .from('companies')
-      .select('id, company_name, contact_name, contact_email, phone, role, tier, created_at')
-      .order('created_at', { ascending: false });
+    const [
+      { data: companies, error },
+      { data: products },
+      { data: wtbRequests },
+    ] = await Promise.all([
+      supabase
+        .from('companies')
+        .select('id, company_name, contact_name, contact_email, phone, role, tier, created_at')
+        .order('created_at', { ascending: false }),
+      supabase.from('products').select('company_id'),
+      supabase.from('wtb_requests').select('buyer_company_id, buyer_email'),
+    ]);
 
     if (error || !companies) {
       return CAMPAIGN_LEADS_FALLBACK;
     }
+
+    const listingsByCompany = new Map<string, number>();
+    const listingsByEmail = new Map<string, number>();
+
+    (products || []).forEach((p: { company_id?: string | null }) => {
+      if (p.company_id) {
+        listingsByCompany.set(p.company_id, (listingsByCompany.get(p.company_id) || 0) + 1);
+      }
+    });
+
+    (wtbRequests || []).forEach((w: { buyer_company_id?: string | null; buyer_email?: string | null }) => {
+      if (w.buyer_company_id) {
+        listingsByCompany.set(w.buyer_company_id, (listingsByCompany.get(w.buyer_company_id) || 0) + 1);
+      } else if (w.buyer_email) {
+        const em = w.buyer_email.toLowerCase().trim();
+        listingsByEmail.set(em, (listingsByEmail.get(em) || 0) + 1);
+      }
+    });
 
     const leadsMap = new Map<string, CampaignLead>();
 
@@ -60,6 +92,9 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
       if (!email || comp.role === 'admin' || email === 'admin@b2blink.eu') return;
 
       const formattedPhone = formatWhatsAppNumber(comp.phone);
+      const count =
+        (comp.id ? listingsByCompany.get(comp.id) || 0 : 0) +
+        (listingsByEmail.get(email) || 0);
 
       const existing = leadsMap.get(email);
       leadsMap.set(email, {
@@ -70,10 +105,11 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
         company_name: comp.company_name || existing?.company_name || 'B2B Enterprise',
         role: comp.role === 'buyer' ? 'buyer' : 'seller',
         membership_tier: comp.tier || existing?.membership_tier || 'bronze',
+        listings_count: count,
         country: existing?.country || 'Global',
         status: 'active',
         source: 'registration',
-        tags: [comp.role || 'user', comp.tier || 'bronze', 'verified-account'],
+        tags: [comp.tier || 'bronze', 'verified-account'],
         created_at: comp.created_at || existing?.created_at || new Date().toISOString(),
       });
     });
@@ -82,6 +118,125 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
   } catch (err) {
     console.error('Error fetching campaign leads:', err);
     return CAMPAIGN_LEADS_FALLBACK;
+  }
+}
+
+export async function getCampaignSyncStatus(): Promise<CampaignSyncStatus> {
+  try {
+    const supabase = createAdminClient();
+    const [{ data: usersData, error: usersError }, { data: companies }, { data: admins }] =
+      await Promise.all([
+        supabase.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+        supabase.from('companies').select('user_id, contact_email'),
+        supabase.from('admins').select('email'),
+      ]);
+
+    if (usersError || !usersData?.users) {
+      return { isSynced: true, pendingCount: 0 };
+    }
+
+    const syncedUserIds = new Set(
+      (companies || []).map((c: { user_id?: string | null }) => c.user_id).filter(Boolean)
+    );
+    const syncedEmails = new Set(
+      (companies || [])
+        .map((c: { contact_email?: string | null }) => (c.contact_email || '').toLowerCase().trim())
+        .filter(Boolean)
+    );
+    const adminEmails = new Set(
+      (admins || [])
+        .map((a: { email?: string | null }) => (a.email || '').toLowerCase().trim())
+        .filter(Boolean)
+    );
+    adminEmails.add('admin@b2blink.eu');
+
+    let pendingCount = 0;
+    for (const u of usersData.users) {
+      const email = (u.email || '').toLowerCase().trim();
+      if (!email || adminEmails.has(email)) continue;
+      if (u.user_metadata?.role === 'admin') continue;
+      if (!syncedUserIds.has(u.id) && !syncedEmails.has(email)) {
+        pendingCount += 1;
+      }
+    }
+
+    return {
+      isSynced: pendingCount === 0,
+      pendingCount,
+    };
+  } catch (err) {
+    console.error('Error checking campaign sync status:', err);
+    return { isSynced: true, pendingCount: 0 };
+  }
+}
+
+export async function syncMissingCampaignAccounts(): Promise<{
+  syncedCount: number;
+  syncStatus: CampaignSyncStatus;
+}> {
+  try {
+    const supabase = createAdminClient();
+    const [{ data: usersData, error: usersError }, { data: companies }, { data: admins }] =
+      await Promise.all([
+        supabase.auth.admin.listUsers({ page: 1, perPage: 1000 }),
+        supabase.from('companies').select('user_id, contact_email'),
+        supabase.from('admins').select('email'),
+      ]);
+
+    if (usersError || !usersData?.users) {
+      return { syncedCount: 0, syncStatus: { isSynced: true, pendingCount: 0 } };
+    }
+
+    const syncedUserIds = new Set(
+      (companies || []).map((c: { user_id?: string | null }) => c.user_id).filter(Boolean)
+    );
+    const syncedEmails = new Set(
+      (companies || [])
+        .map((c: { contact_email?: string | null }) => (c.contact_email || '').toLowerCase().trim())
+        .filter(Boolean)
+    );
+    const adminEmails = new Set(
+      (admins || [])
+        .map((a: { email?: string | null }) => (a.email || '').toLowerCase().trim())
+        .filter(Boolean)
+    );
+    adminEmails.add('admin@b2blink.eu');
+
+    const toInsert: Array<Record<string, unknown>> = [];
+    for (const u of usersData.users) {
+      const email = (u.email || '').toLowerCase().trim();
+      if (!email || adminEmails.has(email)) continue;
+      if (u.user_metadata?.role === 'admin') continue;
+      if (!syncedUserIds.has(u.id) && !syncedEmails.has(email)) {
+        const meta = u.user_metadata || {};
+        toInsert.push({
+          user_id: u.id,
+          contact_email: email,
+          contact_name: meta.contact_name || meta.full_name || email.split('@')[0] || 'Member',
+          company_name: meta.company_name || 'B2B Enterprise',
+          phone: meta.phone || meta.whatsapp || '',
+          role: 'seller',
+          tier: meta.tier || 'bronze',
+          status: 'pending',
+        });
+      }
+    }
+
+    let syncedCount = 0;
+    if (toInsert.length > 0) {
+      const { error: insertError } = await supabase.from('companies').insert(toInsert);
+      if (!insertError) {
+        syncedCount = toInsert.length;
+      } else {
+        console.error('Error syncing missing campaign accounts:', insertError);
+      }
+    }
+
+    const syncStatus = await getCampaignSyncStatus();
+    return { syncedCount, syncStatus };
+  } catch (err) {
+    console.error('Error in syncMissingCampaignAccounts:', err);
+    return { syncedCount: 0, syncStatus: { isSynced: true, pendingCount: 0 } };
   }
 }
 

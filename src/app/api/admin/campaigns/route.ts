@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getCampaignLeadsFromDatabase, recordNewCampaignLead } from '@/lib/campaigns/campaign-store';
+import {
+  getCampaignLeadsFromDatabase,
+  getCampaignSyncStatus,
+  recordNewCampaignLead,
+  syncMissingCampaignAccounts,
+} from '@/lib/campaigns/campaign-store';
 import { requireAdmin } from '@/lib/auth/guards';
 
 export async function GET() {
@@ -7,7 +12,10 @@ export async function GET() {
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
-    const leads = await getCampaignLeadsFromDatabase();
+    const [leads, syncStatus] = await Promise.all([
+      getCampaignLeadsFromDatabase(),
+      getCampaignSyncStatus(),
+    ]);
 
     // Prepare lists
     const emailsList = leads
@@ -18,8 +26,9 @@ export async function GET() {
       .map((l) => l.whatsapp)
       .filter((w) => Boolean(w) && w.length >= 7);
 
-    const buyers = leads.filter((l) => l.role === 'buyer');
-    const sellers = leads.filter((l) => l.role === 'seller');
+    const goldCount = leads.filter((l) => l.membership_tier?.toLowerCase() === 'gold').length;
+    const silverCount = leads.filter((l) => l.membership_tier?.toLowerCase() === 'silver').length;
+    const bronzeCount = leads.filter((l) => l.membership_tier?.toLowerCase() === 'bronze').length;
 
     return NextResponse.json({
       success: true,
@@ -27,9 +36,11 @@ export async function GET() {
         totalLeads: leads.length,
         totalEmails: emailsList.length,
         totalWhatsApp: whatsAppList.length,
-        buyersCount: buyers.length,
-        sellersCount: sellers.length,
+        goldCount,
+        silverCount,
+        bronzeCount,
       },
+      syncStatus,
       emailsText: emailsList.join(', '),
       whatsAppText: whatsAppList.join(', '),
       leads,
@@ -49,6 +60,18 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json();
+
+    if (body?.action === 'sync') {
+      const { syncedCount, syncStatus } = await syncMissingCampaignAccounts();
+      const leads = await getCampaignLeadsFromDatabase();
+      return NextResponse.json({
+        success: true,
+        syncedCount,
+        syncStatus,
+        leads,
+      });
+    }
+
     const { email, whatsapp, contactName, companyName, role, tier, country } = body;
 
     if (!email || !contactName) {
