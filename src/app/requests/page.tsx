@@ -85,7 +85,7 @@ function RequestsContent() {
         console.warn('Could not load Supabase WTBs:', err);
       }
 
-      const combined = [...userWtbs, ...supabaseMapped, ...baseWtbs];
+      const combined = [...supabaseMapped];
       const cleanItems = combined.filter((item) => {
         const cId = (item as any).companyId || (item as any).company_id;
         const cEmail = item.contactEmail || (item as any).buyer_email;

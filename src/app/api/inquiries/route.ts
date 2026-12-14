@@ -603,6 +603,7 @@ async function notifyInAppMessageRecipient({
           senderName,
           senderCompany,
           senderRole: message.senderRole,
+          messageText: message.text,
           subjectOrProduct,
           conversationId,
           isAdmin: targetIsAdmin,

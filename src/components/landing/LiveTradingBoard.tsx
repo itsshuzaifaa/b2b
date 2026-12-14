@@ -40,72 +40,6 @@ export function LiveTradingBoard() {
       localStorage.removeItem('b2b_seller_listings_v1');
       localStorage.removeItem('b2b_user_wtb_requests_v1');
 
-      // 1. User Sell listings
-      const rawUserListings = localStorage.getItem('b2b_seller_listings_v3');
-      const userListings = rawUserListings ? JSON.parse(rawUserListings) : [];
-
-      const formattedUserSell: TradingBoardItem[] = Array.isArray(userListings)
-        ? userListings.map((l: any, idx: number) => ({
-            id: l.id || `user-lst-${idx}`,
-            type: 'SELL',
-            category: l.category || 'Mobile Phones',
-            brand: l.brand || 'Apple',
-            itemCode: l.itemCode || (l.ean && l.ean !== '195949048735' && l.ean !== 'n/a' ? l.ean.slice(0, 8) : 'MDL-2026'),
-            description: l.title || l.description || 'Wholesale Lot',
-            ean: (l.ean && l.ean !== '195949048735') ? l.ean : 'n/a',
-            qty: Number(l.available || l.qty || 50),
-            condition: l.condition
-              ? l.condition === 'new'
-                ? 'New'
-                : l.condition === 'refurbished'
-                ? 'Refurbished'
-                : l.condition === 'worn_out'
-                ? 'Ber'
-                : l.condition
-              : 'New',
-            price: Number(l.unitPrice || l.price || 99),
-            pricingType: l.pricingType || (l.description?.includes('POA') ? 'poa' : l.description?.includes('NEG') ? 'neg' : 'fixed'),
-            currency: l.currency || '€',
-            location: l.location || 'DE',
-            match: '98%',
-            companyName: l.companyName || company?.name || 'Verified Supplier',
-            contactEmail: l.contactEmail || company?.email || 'supplier@b2blink.eu',
-            contactName: l.contactName || company?.contact_name || 'Trade Desk',
-            contactPhone: l.contactPhone || company?.phone || '',
-            moq: Number(l.moq || 10),
-            companyId: l.company_id || l.companyId || company?.id,
-          }))
-        : [];
-
-      // 2. User WTB / Buy requests from localStorage
-      const rawUserWtbs = localStorage.getItem('b2b_user_wtb_requests_v2');
-      const userWtbs: TradingBoardItem[] = rawUserWtbs ? JSON.parse(rawUserWtbs) : [];
-
-      const formattedUserWtbs: TradingBoardItem[] = Array.isArray(userWtbs)
-        ? userWtbs.map((w: any, idx: number) => ({
-            id: w.id || `wtb-usr-${idx}`,
-            type: 'BUY' as const,
-            category: w.category || 'General Wholesale',
-            brand: w.brand || 'Procurement',
-            itemCode: w.itemCode || 'WTB-REQ',
-            description: w.description || w.title || 'Wanted Wholesale Lot',
-            ean: (w.ean && w.ean !== '8806095087286' && w.ean !== '—') ? w.ean : 'n/a',
-            qty: Number(w.qty || 50),
-            condition: w.condition || 'New',
-            price: Number(w.price || 0),
-            pricingType: w.pricingType || (w.notes?.includes('POA') ? 'poa' : w.notes?.includes('NEG') ? 'neg' : 'fixed'),
-            currency: w.currency || '€',
-            location: w.location || 'EU',
-            match: w.match || '96%',
-            companyName: w.companyName || company?.name || 'Verified Buyer',
-            contactEmail: w.contactEmail || company?.email || 'buyer@b2blink.eu',
-            contactName: w.contactName || company?.contact_name || 'Procurement Desk',
-            contactPhone: w.contactPhone || company?.phone || '',
-            moq: Number(w.moq || 1),
-            companyId: w.companyId || w.company_id || w.buyerCompanyId || company?.id,
-          }))
-        : [];
-
       // 3. Supabase Public WTBs
       let supabaseMapped: TradingBoardItem[] = [];
       try {
@@ -175,13 +109,10 @@ export function LiveTradingBoard() {
         console.warn('Could not load live products in LiveTradingBoard:', prodErr);
       }
 
-      // Combine and filter out any items from deleted accounts
+      // Combine live Supabase items and filter out any items from deleted accounts
       const combined = [
-        ...formattedUserSell,
-        ...formattedUserWtbs,
         ...supabaseMapped,
         ...liveProducts,
-        ...ALL_TRADING_BOARD_ITEMS,
       ];
 
       const cleanItems = combined.filter((item) => {

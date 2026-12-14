@@ -181,6 +181,7 @@ export function enqueueMessageNotification(params: DispatchMessageNotificationPa
         senderName: current.senderName,
         senderCompany: current.senderCompany,
         senderRole: current.senderRole,
+        messageText: (current as { messageText?: string }).messageText,
         messageCount: current.messageCount,
         subjectOrProduct: current.subjectOrProduct,
         conversationId: current.conversationId,

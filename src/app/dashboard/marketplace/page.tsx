@@ -211,11 +211,8 @@ function DashboardMarketplaceContent() {
       }
 
       const combined = [
-        ...formattedUserSell,
-        ...userWtbs,
         ...liveProducts,
         ...liveWtbs,
-        ...ALL_TRADING_BOARD_ITEMS,
       ];
       const cleanItems = combined.filter((item) => {
         const cId = (item as any).companyId || (item as any).company_id;

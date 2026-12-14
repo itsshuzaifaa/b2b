@@ -82,7 +82,7 @@ function RegisterContent() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [agreedToTerms, setAgreedToTerms] = useState(false);
-  const [legalModalType, setLegalModalType] = useState<'terms' | 'privacy' | null>(null);
+  const [legalModalType, setLegalModalType] = useState<'terms' | 'privacy' | 'cookie' | null>(null);
 
   // Username validation state
   const [usernameStatus, setUsernameStatus] = useState<
@@ -1406,14 +1406,17 @@ function RegisterContent() {
                       Privacy Policy
                     </button>
                     , and acknowledge our{' '}
-                    <Link
-                      href="/cookie-policy"
-                      target="_blank"
-                      onClick={(e) => e.stopPropagation()}
-                      className="text-[#0A6CFF] font-bold hover:underline inline"
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setLegalModalType('cookie');
+                      }}
+                      className="text-[#0A6CFF] font-bold hover:underline cursor-pointer inline focus:outline-none"
                     >
                       Cookie Policy
-                    </Link>
+                    </button>
                     . <span className="text-red-500 font-bold">*</span>
                   </span>
                 </label>

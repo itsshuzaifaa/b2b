@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 
 import { isValidUuid, quotePostgrestValue } from '../src/lib/supabase/filter-utils.ts';
 import { getDynamicAppUrl } from '../src/lib/utils/app-url.ts';
-import { newInquiryEmail, passwordResetEmail } from '../src/lib/email/templates.ts';
+import { newInquiryEmail, passwordResetEmail, newInAppMessageEmail, verificationEmail, passwordResetOtpEmail } from '../src/lib/email/templates.ts';
 import { ADMIN_PERMISSION_GROUPS } from '../src/lib/admin/permissions.ts';
 import { TIER_LIMITS } from '../src/types/database.ts';
 
@@ -94,6 +94,46 @@ test('V14: email templates escape HTML payloads and block protocol-relative/java
     actionUrl: 'https://b2blink.eu/reset-password?token=abc',
   });
   assert.equal(validReset.html.includes('https://b2blink.eu/reset-password?token=abc'), true);
+
+  const msgEmail = newInAppMessageEmail({
+    recipientName: 'Alice',
+    senderName: 'Jeff',
+    senderCompany: 'B2B LINK Desk',
+    senderRole: 'admin',
+    messageText: 'Can you confirm MOQ?\n<script>alert(1)</script>',
+    subjectOrProduct: 'iPhone 15 Lot',
+    actionUrl: 'https://b2blink.eu/dashboard/inquiries?id=123',
+  });
+  assert.equal(msgEmail.html.includes('Can you confirm MOQ?'), true);
+  assert.equal(msgEmail.html.includes('<script>'), false);
+  assert.equal(msgEmail.html.includes('Reply Now'), true);
+
+  const bcastEmail = newInAppMessageEmail({
+    recipientName: 'David',
+    senderName: 'Jeff (B2B LINK Desk)',
+    senderCompany: 'B2B LINK Platform Desk',
+    senderRole: 'admin',
+    messageText: 'New Q4 stock live.',
+    subjectOrProduct: '[B2B LINK] Q4 Wholesale Stock Alert',
+    actionUrl: 'https://b2blink.eu/dashboard/inquiries?id=bcast-1',
+  });
+  assert.equal(bcastEmail.subject, '[B2B LINK Announcement] Q4 Wholesale Stock Alert');
+
+  const verifyOtp = verificationEmail({
+    recipientEmail: 'buyer@example.com',
+    contactName: 'Alex',
+    otpCode: '191108',
+    actionUrl: 'https://b2blink.eu/verify-email',
+  });
+  assert.equal(verifyOtp.subject, '191-108 is your B2B LINK verification code');
+  assert.equal(verifyOtp.html.includes('191-108'), true);
+
+  const resetOtp = passwordResetOtpEmail({
+    recipientEmail: 'buyer@example.com',
+    contactName: 'Alex',
+    otpCode: '191108',
+  });
+  assert.equal(resetOtp.subject, '191-108 is your B2B LINK password reset code');
 });
 
 test('V04/V07: Admin permission registry keys are unique and TIER_LIMITS enforce Bronze=2, Silver=20, Gold=Infinity', () => {

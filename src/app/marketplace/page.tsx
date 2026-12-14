@@ -73,54 +73,6 @@ function MarketplaceContent() {
       localStorage.removeItem('b2b_seller_listings_v1');
       localStorage.removeItem('b2b_user_wtb_requests_v1');
 
-      // 1. User Sell listings from localStorage
-      const rawUserListings = localStorage.getItem('b2b_seller_listings_v3');
-      const userListings = rawUserListings ? JSON.parse(rawUserListings) : [];
-
-      const formattedUserSell: TradingBoardItem[] = Array.isArray(userListings)
-        ? userListings.map((l: any, idx: number) => ({
-            id: l.id || `user-lst-${idx}`,
-            type: 'SELL',
-            category: l.category || 'Mobile Phones',
-            brand: l.brand || 'Apple',
-            itemCode: l.itemCode || (l.ean && l.ean !== '195949048735' && l.ean !== 'n/a' ? l.ean.slice(0, 8) : 'MDL-2026'),
-            description: l.title || l.description || 'Wholesale Lot',
-            ean: (l.ean && l.ean !== '195949048735') ? l.ean : 'n/a',
-            qty: Number(l.available || l.qty || 50),
-            condition: l.condition
-              ? l.condition === 'new'
-                ? 'New'
-                : l.condition === 'refurbished'
-                ? 'Refurbished'
-                : l.condition === 'worn_out'
-                ? 'Ber'
-                : l.condition
-              : 'New',
-            price: Number(l.unitPrice || l.price || 99),
-            pricingType: l.pricingType || (l.description?.includes('POA') ? 'poa' : l.description?.includes('NEG') ? 'neg' : 'fixed'),
-            currency: '€',
-            location: l.location || 'DE',
-            match: '98%',
-            companyName: l.companyName || (l.company_id === company?.id ? company?.name : null) || 'Verified Supplier',
-            contactEmail: l.contactEmail || (l.company_id === company?.id ? company?.email : null) || 'supplier@b2blink.eu',
-            contactName: l.contactName || (l.company_id === company?.id ? company?.contact_name : null) || 'Trade Desk',
-            contactPhone: l.contactPhone || (l.company_id === company?.id ? company?.phone : '') || '',
-            moq: Number(l.moq || 10),
-            companyId: l.company_id || l.companyId || company?.id,
-          }))
-        : [];
-
-      // 2. User WTB requests from localStorage
-      const rawUserWtbs = localStorage.getItem('b2b_user_wtb_requests_v2');
-      const userWtbs: TradingBoardItem[] = rawUserWtbs
-        ? JSON.parse(rawUserWtbs).map((w: any) => ({
-            ...w,
-            pricingType: w.pricingType || (w.notes?.includes('POA') ? 'poa' : w.notes?.includes('NEG') ? 'neg' : 'fixed'),
-            ean: (w.ean && w.ean !== '8806095087286' && w.ean !== '—') ? w.ean : 'n/a',
-            companyId: w.companyId || w.company_id || w.buyerCompanyId,
-          }))
-        : [];
-
       // 3. Supabase live products (WTS) — paginated 20 per page + countOnly for tab badge
       let liveProducts: TradingBoardItem[] = [];
       try {
@@ -213,11 +165,8 @@ function MarketplaceContent() {
       }
 
       const combined = [
-        ...formattedUserSell,
-        ...userWtbs,
         ...liveProducts,
         ...liveWtbs,
-        ...ALL_TRADING_BOARD_ITEMS,
       ];
       const cleanItems = combined.filter((item) => {
         const cId = (item as any).companyId || (item as any).company_id;

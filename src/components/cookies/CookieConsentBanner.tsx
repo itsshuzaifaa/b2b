@@ -1,16 +1,15 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import Link from 'next/link';
 import {
   Cookie,
   ShieldCheck,
   Sliders,
   Check,
   X,
-  ExternalLink,
   Info,
 } from 'lucide-react';
+import { LegalModal } from '@/components/modals/LegalModal';
 import {
   getSavedCookieConsent,
   saveCookieConsent,
@@ -23,6 +22,7 @@ import {
 export function CookieConsentBanner() {
   const [hasDecided, setHasDecided] = useState<boolean | null>(null);
   const [showPreferences, setShowPreferences] = useState(false);
+  const [showCookiePolicyModal, setShowCookiePolicyModal] = useState(false);
 
   // Individual toggle states in preferences modal
   const [functional, setFunctional] = useState(false);
@@ -105,13 +105,13 @@ export function CookieConsentBanner() {
                   also use optional cookies to understand how the website is used and improve your experience.
                 </p>
                 <div className="pt-1">
-                  <Link
-                    href="/cookie-policy"
-                    className="inline-flex items-center gap-1 text-[12.5px] font-semibold text-[#0A6CFF] hover:underline"
+                  <button
+                    type="button"
+                    onClick={() => setShowCookiePolicyModal(true)}
+                    className="inline-flex items-center gap-1 text-[13px] font-semibold text-[#0A6CFF] hover:underline cursor-pointer"
                   >
-                    <span>Read our full Cookie Policy</span>
-                    <ExternalLink className="w-3 h-3" />
-                  </Link>
+                    <span>Read our Cookie Policy</span>
+                  </button>
                 </div>
               </div>
 
@@ -263,14 +263,13 @@ export function CookieConsentBanner() {
 
             {/* Footer Buttons */}
             <div className="p-5 sm:p-6 border-t border-slate-100 bg-[#F8FAFC] flex flex-col sm:flex-row items-center justify-between gap-3">
-              <Link
-                href="/cookie-policy"
-                onClick={() => setShowPreferences(false)}
-                className="text-[12.5px] font-semibold text-[#5B6B82] hover:text-[#0A6CFF] flex items-center gap-1"
+              <button
+                type="button"
+                onClick={() => setShowCookiePolicyModal(true)}
+                className="text-[13px] font-semibold text-[#0A6CFF] hover:underline cursor-pointer"
               >
-                <span>Read Cookie Policy</span>
-                <ExternalLink className="w-3 h-3" />
-              </Link>
+                Read Cookie Policy
+              </button>
 
               <div className="flex items-center gap-2.5 w-full sm:w-auto">
                 <button
@@ -300,6 +299,11 @@ export function CookieConsentBanner() {
           </div>
         </div>
       )}
+      <LegalModal
+        isOpen={showCookiePolicyModal}
+        type="cookie"
+        onClose={() => setShowCookiePolicyModal(false)}
+      />
     </>
   );
 }

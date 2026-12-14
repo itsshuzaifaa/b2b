@@ -1,14 +1,15 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { X, Scale, ShieldCheck, Check, Clock } from 'lucide-react';
+import { X, Scale, ShieldCheck, Check, Clock, Cookie } from 'lucide-react';
 import { TermsDocument } from '@/components/legal/TermsDocument';
 import { PrivacyDocument } from '@/components/legal/PrivacyDocument';
+import { CookieDocument } from '@/components/legal/CookieDocument';
 
 interface LegalModalProps {
   isOpen: boolean;
   onClose: () => void;
-  type: 'terms' | 'privacy' | null;
+  type: 'terms' | 'privacy' | 'cookie' | null;
   onAccept?: () => void;
 }
 
@@ -34,6 +35,8 @@ export function LegalModal({ isOpen, onClose, type, onAccept }: LegalModalProps)
   if (!isOpen || !type) return null;
 
   const isTerms = type === 'terms';
+  const isPrivacy = type === 'privacy';
+  const isCookie = type === 'cookie';
 
   return (
     <div
@@ -50,7 +53,13 @@ export function LegalModal({ isOpen, onClose, type, onAccept }: LegalModalProps)
         <div className="px-6 sm:px-8 py-5 border-b border-[#F1F5F9] bg-[#FFFFFF] flex items-center justify-between shrink-0">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-[#0A6CFF]/10 text-[#0A6CFF] flex items-center justify-center shrink-0">
-              {isTerms ? <Scale className="w-5 h-5" /> : <ShieldCheck className="w-5 h-5" />}
+              {isTerms ? (
+                <Scale className="w-5 h-5" />
+              ) : isCookie ? (
+                <Cookie className="w-5 h-5" />
+              ) : (
+                <ShieldCheck className="w-5 h-5" />
+              )}
             </div>
             <div>
               <div className="flex items-center gap-2">
@@ -63,7 +72,7 @@ export function LegalModal({ isOpen, onClose, type, onAccept }: LegalModalProps)
                 </span>
               </div>
               <h2 className="text-[18px] sm:text-[20px] font-black text-[#0B1F3A] leading-tight">
-                {isTerms ? 'Terms & Conditions' : 'Privacy Policy'}
+                {isTerms ? 'Terms & Conditions' : isPrivacy ? 'Privacy Policy' : 'Cookie Policy'}
               </h2>
             </div>
           </div>
@@ -86,7 +95,7 @@ export function LegalModal({ isOpen, onClose, type, onAccept }: LegalModalProps)
             transform: 'translateZ(0)',
           }}
         >
-          {isTerms ? <TermsDocument /> : <PrivacyDocument />}
+          {isTerms ? <TermsDocument /> : isPrivacy ? <PrivacyDocument /> : <CookieDocument />}
         </div>
 
         {/* Footer Actions */}

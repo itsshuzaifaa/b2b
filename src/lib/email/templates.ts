@@ -301,62 +301,51 @@ function emailWrapper(title: string, badge: string, content: string, ctaUrl: str
  * 1. Sent to seller when a buyer submits a product inquiry.
  */
 export function newInquiryEmail(props: NewInquiryEmailProps): { subject: string; html: string } {
-  const subject = `[New Inquiry] ${props.buyerName} is interested in "${props.productTitle}"`;
+  const subject = `[New Inquiry] ${props.buyerName} — ${props.productTitle}`;
+  const safeMessageHtml = escapeHtml(props.message.trim()).replace(/\r?\n/g, '<br />');
 
   const content = `
-    <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 12px 0;">Hello ${escapeHtml(props.sellerName)},</h2>
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 24px 0;">
-      A qualified buyer has just submitted an inquiry for your listing on B2B LINK. Review their specifications below and respond promptly to secure the trade.
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 16px 0;">
+      Hi <strong>${escapeHtml(props.sellerName)}</strong>, <strong>${escapeHtml(props.buyerName)}</strong> sent a buyer request for <strong>${escapeHtml(props.productTitle)}</strong>.
     </p>
 
-    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 14px;">
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; margin-bottom: 16px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 13.5px;">
         <tr>
-          <td style="padding: 6px 0; color: #64748b; width: 140px;">Product:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${escapeHtml(props.productTitle)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 6px 0; color: #64748b;">Buyer:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${escapeHtml(props.buyerName)}</td>
-        </tr>
-        <tr>
-          <td style="padding: 6px 0; color: #64748b;">Buyer Email:</td>
-          <td style="padding: 6px 0; color: #2563eb;">${escapeHtml(props.buyerEmail)}</td>
-        </tr>
-        ${
-          props.buyerPhone
-            ? `<tr>
-                <td style="padding: 6px 0; color: #64748b;">Buyer Phone:</td>
-                <td style="padding: 6px 0; color: #0f172a;">${escapeHtml(props.buyerPhone)}</td>
-              </tr>`
-            : ''
-        }
-        <tr>
-          <td style="padding: 6px 0; color: #64748b;">Target Quantity:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${props.targetQuantity.toLocaleString()} units</td>
+          <td style="padding: 3px 0; color: #64748b; width: 110px;">Quantity:</td>
+          <td style="padding: 3px 0; color: #0f172a; font-weight: 600;">${props.targetQuantity.toLocaleString()} units</td>
         </tr>
         ${
           props.offeredPrice !== undefined && props.offeredPrice !== null
             ? `<tr>
-                <td style="padding: 6px 0; color: #64748b;">Offered Price:</td>
-                <td style="padding: 6px 0; color: #16a34a; font-weight: 600;">$${props.offeredPrice.toFixed(2)} / unit</td>
+                <td style="padding: 3px 0; color: #64748b;">Target Price:</td>
+                <td style="padding: 3px 0; color: #16a34a; font-weight: 700;">$${props.offeredPrice.toFixed(2)} / unit</td>
+              </tr>`
+            : ''
+        }
+        <tr>
+          <td style="padding: 3px 0; color: #64748b;">Buyer Email:</td>
+          <td style="padding: 3px 0; color: #2563eb;">${escapeHtml(props.buyerEmail)}</td>
+        </tr>
+        ${
+          props.buyerPhone
+            ? `<tr>
+                <td style="padding: 3px 0; color: #64748b;">Phone:</td>
+                <td style="padding: 3px 0; color: #0f172a;">${escapeHtml(props.buyerPhone)}</td>
               </tr>`
             : ''
         }
       </table>
     </div>
 
-    <div style="margin-bottom: 24px;">
-      <div style="font-size: 13px; font-weight: 600; text-transform: uppercase; color: #64748b; margin-bottom: 8px; letter-spacing: 0.05em;">Message from Buyer:</div>
-      <div style="background-color: #ffffff; border-left: 3px solid #2563eb; padding: 12px 16px; font-size: 14px; font-style: italic; color: #334155; line-height: 1.6; background-color: #f1f5f9; border-radius: 0 6px 6px 0;">
-        "${escapeHtml(props.message)}"
-      </div>
+    <div style="background-color: #f1f5f9; border-left: 3px solid #2563eb; padding: 12px 16px; font-size: 14px; color: #0f172a; line-height: 1.5; border-radius: 0 6px 6px 0;">
+      ${safeMessageHtml}
     </div>
   `;
 
   return {
     subject,
-    html: emailWrapper('New Product Inquiry', 'New Inquiry', content, props.actionUrl, 'View Inquiry & Reply'),
+    html: emailWrapper('New Buyer Request', 'Buyer Request', content, props.actionUrl, 'Reply Now'),
   };
 }
 
@@ -364,43 +353,34 @@ export function newInquiryEmail(props: NewInquiryEmailProps): { subject: string;
  * 2. Sent to sellers when a new WTB request is posted in their niche.
  */
 export function nicheWtbAlertEmail(props: NicheWtbAlertEmailProps): { subject: string; html: string } {
-  const subject = `[WTB Opportunity] New Request in ${props.categoryName}: ${props.productName}`;
+  const subject = `[WTB Request] ${props.productName} (${props.categoryName})`;
 
   const content = `
-    <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 12px 0;">Hello ${escapeHtml(props.sellerName)},</h2>
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 24px 0;">
-      A buyer on B2B LINK has just published a <strong>Want To Buy (WTB)</strong> request matching your category niche (<strong>${escapeHtml(props.categoryName)}</strong>).
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 16px 0;">
+      Hi <strong>${escapeHtml(props.sellerName)}</strong>, a buyer posted a new WTB request in <strong>${escapeHtml(props.categoryName)}</strong>:
     </p>
 
-    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 14px;">
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 13.5px;">
         <tr>
-          <td style="padding: 6px 0; color: #64748b; width: 140px;">Item Requested:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 700; font-size: 15px;">${escapeHtml(props.productName)}</td>
+          <td style="padding: 3px 0; color: #64748b; width: 110px;">Product:</td>
+          <td style="padding: 3px 0; color: #0f172a; font-weight: 700;">${escapeHtml(props.productName)}</td>
         </tr>
         <tr>
-          <td style="padding: 6px 0; color: #64748b;">Niche / Category:</td>
-          <td style="padding: 6px 0; color: #2563eb; font-weight: 600;">${escapeHtml(props.categoryName)}</td>
+          <td style="padding: 3px 0; color: #64748b;">Quantity:</td>
+          <td style="padding: 3px 0; color: #0f172a; font-weight: 600;">${props.targetQuantity.toLocaleString()} units</td>
         </tr>
         <tr>
-          <td style="padding: 6px 0; color: #64748b;">Target Volume:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${props.targetQuantity.toLocaleString()} units</td>
-        </tr>
-        <tr>
-          <td style="padding: 6px 0; color: #64748b;">Target Unit Price:</td>
-          <td style="padding: 6px 0; color: #16a34a; font-weight: 700; font-size: 15px;">$${props.targetPrice.toFixed(2)}</td>
+          <td style="padding: 3px 0; color: #64748b;">Target Price:</td>
+          <td style="padding: 3px 0; color: #16a34a; font-weight: 700;">$${props.targetPrice.toFixed(2)} / unit</td>
         </tr>
       </table>
     </div>
-
-    <p style="font-size: 13px; color: #64748b; line-height: 1.5; margin: 0;">
-      As a vetted seller in this category, you can submit a direct quote to fulfill this order before competitors jump in.
-    </p>
   `;
 
   return {
     subject,
-    html: emailWrapper('New WTB Request in Your Niche', 'Niche Alert', content, props.actionUrl, 'Submit Quotation Now'),
+    html: emailWrapper('New WTB Request', 'Buyer Request', content, props.actionUrl, 'Reply with Quote'),
   };
 }
 
@@ -408,48 +388,34 @@ export function nicheWtbAlertEmail(props: NicheWtbAlertEmailProps): { subject: s
  * 3. High-priority alert sent to sellers when a WTB matches their exact product barcode.
  */
 export function exactBarcodeMatchEmail(props: ExactBarcodeMatchEmailProps): { subject: string; html: string } {
-  const subject = `[EXACT MATCH] Buyer needs Barcode/SKU: ${props.barcodeOrSku}`;
+  const subject = `[Exact Match] Buyer needs ${props.barcodeOrSku} (${props.productName})`;
 
   const content = `
-    <div style="background-color: #fef2f2; border: 1px solid #fecaca; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px;">
-      <span style="font-weight: 700; color: #b91c1c; font-size: 14px;">🎯 Exact Barcode Match Detected</span>
-      <p style="font-size: 13px; color: #991b1b; margin: 4px 0 0 0;">
-        A buyer posted a WTB request with the exact barcode or SKU you actively hold in inventory.
-      </p>
-    </div>
-
-    <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 12px 0;">Hello ${escapeHtml(props.sellerName)},</h2>
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 24px 0;">
-      A buyer is looking for the exact product line you list: <strong>${escapeHtml(props.productName)}</strong>.
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 16px 0;">
+      Hi <strong>${escapeHtml(props.sellerName)}</strong>, a buyer requested an exact barcode match for <strong>${escapeHtml(props.productName)}</strong>:
     </p>
 
-    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 14px;">
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px;">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 13.5px;">
         <tr>
-          <td style="padding: 6px 0; color: #64748b; width: 140px;">Barcode / SKU:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-family: monospace; font-size: 15px; font-weight: 700; color: #2563eb;">
-            ${escapeHtml(props.barcodeOrSku)}
-          </td>
+          <td style="padding: 3px 0; color: #64748b; width: 110px;">Barcode / SKU:</td>
+          <td style="padding: 3px 0; font-family: monospace; font-weight: 700; color: #2563eb;">${escapeHtml(props.barcodeOrSku)}</td>
         </tr>
         <tr>
-          <td style="padding: 6px 0; color: #64748b;">Target Volume:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${props.targetQuantity.toLocaleString()} units</td>
+          <td style="padding: 3px 0; color: #64748b;">Quantity:</td>
+          <td style="padding: 3px 0; color: #0f172a; font-weight: 600;">${props.targetQuantity.toLocaleString()} units</td>
         </tr>
         <tr>
-          <td style="padding: 6px 0; color: #64748b;">Target Price:</td>
-          <td style="padding: 6px 0; color: #16a34a; font-weight: 700; font-size: 16px;">$${props.targetPrice.toFixed(2)}</td>
+          <td style="padding: 3px 0; color: #64748b;">Target Price:</td>
+          <td style="padding: 3px 0; color: #16a34a; font-weight: 700;">$${props.targetPrice.toFixed(2)} / unit</td>
         </tr>
       </table>
     </div>
-
-    <p style="font-size: 13px; color: #64748b; margin: 0;">
-      This match has been routed directly to your account. Submit your quote to secure first-look buyer acceptance.
-    </p>
   `;
 
   return {
     subject,
-    html: emailWrapper('Exact Barcode Match Alert', 'High Priority', content, props.actionUrl, 'Review Request & Quote'),
+    html: emailWrapper('Exact Barcode Match', 'Exact Match', content, props.actionUrl, 'Reply with Quote'),
   };
 }
 
@@ -457,40 +423,35 @@ export function exactBarcodeMatchEmail(props: ExactBarcodeMatchEmailProps): { su
  * 4. Sent to buyer when a seller submits a quotation on their WTB request.
  */
 export function quoteReceivedEmail(props: QuoteReceivedEmailProps): { subject: string; html: string } {
-  const subject = `[Quote Received] ${props.sellerCompanyName} quoted your request for "${props.productName}"`;
+  const subject = `[Quote Received] ${props.sellerCompanyName} — ${props.productName}`;
 
   const totalPrice =
     props.totalPrice ?? props.unitPrice * props.quantityOffered;
 
   const content = `
-    <h2 style="font-size: 20px; font-weight: 700; color: #0f172a; margin: 0 0 12px 0;">Hello ${escapeHtml(props.buyerName)},</h2>
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 24px 0;">
-      A verified seller has submitted an official quotation for your WTB request on <strong>${escapeHtml(props.productName)}</strong>.
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 16px 0;">
+      Hi <strong>${escapeHtml(props.buyerName)}</strong>, <strong>${escapeHtml(props.sellerCompanyName)}</strong> quoted your request for <strong>${escapeHtml(props.productName)}</strong>:
     </p>
 
-    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 24px;">
-      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 14px;">
+    <div style="background-color: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 14px 16px; margin-bottom: ${props.notes ? '16px' : '0'};">
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="font-size: 13.5px;">
         <tr>
-          <td style="padding: 6px 0; color: #64748b; width: 140px;">Seller:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">${escapeHtml(props.sellerCompanyName)}</td>
+          <td style="padding: 3px 0; color: #64748b; width: 110px;">Unit Price:</td>
+          <td style="padding: 3px 0; color: #16a34a; font-weight: 700;">$${props.unitPrice.toFixed(2)}</td>
         </tr>
         <tr>
-          <td style="padding: 6px 0; color: #64748b;">Offered Unit Price:</td>
-          <td style="padding: 6px 0; color: #16a34a; font-weight: 700; font-size: 16px;">$${props.unitPrice.toFixed(2)}</td>
+          <td style="padding: 3px 0; color: #64748b;">Quantity:</td>
+          <td style="padding: 3px 0; color: #0f172a; font-weight: 600;">${props.quantityOffered.toLocaleString()} units</td>
         </tr>
         <tr>
-          <td style="padding: 6px 0; color: #64748b;">Quantity Offered:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 600;">${props.quantityOffered.toLocaleString()} units</td>
-        </tr>
-        <tr>
-          <td style="padding: 6px 0; color: #64748b;">Estimated Total:</td>
-          <td style="padding: 6px 0; color: #0f172a; font-weight: 700;">$${totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+          <td style="padding: 3px 0; color: #64748b;">Total:</td>
+          <td style="padding: 3px 0; color: #0f172a; font-weight: 700;">$${totalPrice.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
         </tr>
         ${
           props.leadTimeDays
             ? `<tr>
-                <td style="padding: 6px 0; color: #64748b;">Lead Time:</td>
-                <td style="padding: 6px 0; color: #0f172a;">${props.leadTimeDays} business days</td>
+                <td style="padding: 3px 0; color: #64748b;">Lead Time:</td>
+                <td style="padding: 3px 0; color: #0f172a;">${props.leadTimeDays} business days</td>
               </tr>`
             : ''
         }
@@ -499,11 +460,8 @@ export function quoteReceivedEmail(props: QuoteReceivedEmailProps): { subject: s
 
     ${
       props.notes
-        ? `<div style="margin-bottom: 24px;">
-            <div style="font-size: 13px; font-weight: 600; text-transform: uppercase; color: #64748b; margin-bottom: 8px;">Seller Notes & Terms:</div>
-            <div style="background-color: #f1f5f9; border-left: 3px solid #10b981; padding: 12px 16px; font-size: 14px; color: #334155; border-radius: 0 6px 6px 0;">
-              ${escapeHtml(props.notes)}
-            </div>
+        ? `<div style="background-color: #f1f5f9; border-left: 3px solid #10b981; padding: 12px 16px; font-size: 14px; color: #0f172a; border-radius: 0 6px 6px 0;">
+            ${escapeHtml(props.notes).replace(/\r?\n/g, '<br />')}
           </div>`
         : ''
     }
@@ -511,7 +469,7 @@ export function quoteReceivedEmail(props: QuoteReceivedEmailProps): { subject: s
 
   return {
     subject,
-    html: emailWrapper('New Quotation Received', 'Quotation Received', content, props.actionUrl, 'Review Quote Details'),
+    html: emailWrapper('New Quotation Received', 'Quotation', content, props.actionUrl, 'Review & Reply'),
   };
 }
 
@@ -649,53 +607,38 @@ export interface PasswordResetOtpEmailProps {
 /**
  * 6B. Sent to user when requesting a password reset verification code.
  */
+function formatOtpCode(code: string): string {
+  const digits = code.trim();
+  if (/^\d{6}$/.test(digits)) {
+    return `${digits.slice(0, 3)}-${digits.slice(3)}`;
+  }
+  return digits;
+}
+
 export function passwordResetOtpEmail(props: PasswordResetOtpEmailProps): { subject: string; html: string } {
-  const subject = `${props.otpCode} is your B2B LINK password reset verification code`;
-  const nameGreeting = props.contactName ? `Hello ${escapeHtml(props.contactName)},` : 'Hello,';
+  const formattedCode = formatOtpCode(props.otpCode);
+  const subject = `${formattedCode} is your B2B LINK password reset code`;
+  const nameGreeting = props.contactName ? `Hi <strong>${escapeHtml(props.contactName)}</strong>,` : 'Hi,';
 
   const content = `
-    <h1 style="font-size: 24px; font-weight: 800; color: #0B1F3A; letter-spacing: -0.025em; margin: 0 0 12px 0; line-height: 1.25;">
-      Password Reset Verification Code
-    </h1>
-
-    <p style="font-size: 15px; line-height: 1.6; color: #334155; margin: 0 0 16px 0;">
-      ${nameGreeting}
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 14px 0;">
+      ${nameGreeting} use this code to reset the password for <strong>${escapeHtml(props.recipientEmail)}</strong>:
     </p>
 
-    <p style="font-size: 15px; line-height: 1.6; color: #334155; margin: 0 0 20px 0;">
-      We received a request to reset the password for your account associated with <strong>${escapeHtml(props.recipientEmail)}</strong>.
-    </p>
-
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 16px 0;">
-      Please enter the following 6-digit verification code to choose a new password:
-    </p>
-
-    <div style="background-color: #F8FAFF; border: 2px dashed #0A6CFF; border-radius: 16px; padding: 24px 20px; text-align: center; margin: 20px 0;">
-      <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.15em; color: #0A6CFF; margin-bottom: 8px;">
-        VERIFICATION CODE
+    <div style="background-color: #F8FAFF; border: 2px dashed #0A6CFF; border-radius: 14px; padding: 20px 16px; text-align: center; margin: 16px 0;">
+      <div style="font-size: 32px; font-weight: 800; letter-spacing: 0.14em; color: #0B1F3A; font-family: monospace; line-height: 1.2;">
+        ${escapeHtml(formattedCode)}
       </div>
-      <div style="font-size: 36px; font-weight: 800; letter-spacing: 0.25em; color: #0B1F3A; font-family: monospace; line-height: 1.2;">
-        ${escapeHtml(props.otpCode)}
+      <div style="font-size: 12px; color: #64748B; margin-top: 8px; font-weight: 500;">
+        Valid for 15 minutes. If you didn&apos;t request this, ignore this email.
       </div>
-      <div style="font-size: 12px; color: #64748B; margin-top: 10px; font-weight: 500;">
-        This code is valid for 15 minutes.
-      </div>
-    </div>
-
-    <p style="font-size: 13px; line-height: 1.6; color: #64748B; margin: 20px 0 0 0;">
-      If you did not request a password reset, you can safely ignore this email. Your account credentials remain secure.
-    </p>
-
-    <div style="margin-top: 24px; font-size: 14px; line-height: 1.6; color: #334155;">
-      Kind regards,<br />
-      <strong>B2B LINK Support Desk</strong>
     </div>
   `;
 
   return {
     subject,
     html: emailWrapper(
-      'Password Reset Verification',
+      'Password Reset Code',
       'PASSWORD RESET',
       content,
       props.actionUrl || 'https://b2blink.eu/reset-password',
@@ -705,65 +648,38 @@ export function passwordResetOtpEmail(props: PasswordResetOtpEmailProps): { subj
 }
 
 /**
- * 7. Sent to user upon registration to confirm corporate email address.
- */
-/**
  * 7. (Message 1) Email Verification
  * Trigger Event: User submits the registration form
  * Recipient: Registered business email address
- * Subject: Verify Your Email Address - B2B LINK
  */
 export function verificationEmail(props: VerificationEmailProps): { subject: string; html: string } {
-  const subject = 'Verify Your Email Address - B2B LINK';
-  const nameGreeting = props.contactName ? `Hello ${escapeHtml(props.contactName)},` : 'Hello,';
+  const formattedCode = formatOtpCode(props.otpCode);
+  const subject = `${formattedCode} is your B2B LINK verification code`;
+  const nameGreeting = props.contactName ? `Hi <strong>${escapeHtml(props.contactName)}</strong>,` : 'Hi,';
 
   const content = `
-    <h1 style="font-size: 24px; font-weight: 800; color: #0B1F3A; letter-spacing: -0.025em; margin: 0 0 12px 0; line-height: 1.25;">
-      Verify Your Email Address
-    </h1>
-
-    <p style="font-size: 15px; line-height: 1.6; color: #334155; margin: 0 0 16px 0;">
-      ${nameGreeting}
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 14px 0;">
+      ${nameGreeting} enter this code to verify your email address on B2B LINK:
     </p>
 
-    <p style="font-size: 15px; line-height: 1.6; color: #334155; margin: 0 0 20px 0;">
-      Welcome to B2B LINK.
-    </p>
-
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 16px 0;">
-      To verify your email address and continue setting up your account, please enter the following verification code:
-    </p>
-
-    <div style="background-color: #F8FAFF; border: 2px dashed #0A6CFF; border-radius: 16px; padding: 24px 20px; text-align: center; margin: 20px 0;">
-      <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.15em; color: #0A6CFF; margin-bottom: 8px;">
-        VERIFICATION CODE
+    <div style="background-color: #F8FAFF; border: 2px dashed #0A6CFF; border-radius: 14px; padding: 20px 16px; text-align: center; margin: 16px 0;">
+      <div style="font-size: 32px; font-weight: 800; letter-spacing: 0.14em; color: #0B1F3A; font-family: monospace; line-height: 1.2;">
+        ${escapeHtml(formattedCode)}
       </div>
-      <div style="font-size: 34px; font-weight: 800; letter-spacing: 0.25em; color: #0B1F3A; font-family: 'Manrope', monospace; line-height: 1.2;">
-        ${escapeHtml(props.otpCode)}
+      <div style="font-size: 12px; color: #64748B; margin-top: 8px; font-weight: 500;">
+        Valid for 15 minutes.
       </div>
-      <div style="font-size: 12px; color: #64748B; margin-top: 10px; font-weight: 500;">
-        This code is valid for 15 minutes.
-      </div>
-    </div>
-
-    <p style="font-size: 14px; line-height: 1.6; color: #334155; margin: 0 0 16px 0;">
-      Alternatively, click the button below to verify your email address:
-    </p>
-
-    <div style="margin-top: 24px; font-size: 14px; line-height: 1.6; color: #334155;">
-      Kind regards,<br />
-      <strong>B2B LINK Support Team</strong>
     </div>
   `;
 
   return {
     subject,
     html: emailWrapper(
-      'Verify Your Email Address',
-      'EMAIL VERIFICATION',
+      'Verify Your Email',
+      'VERIFICATION CODE',
       content,
       props.actionUrl,
-      'Verify Email Address'
+      'Verify Email'
     ),
   };
 }
@@ -1276,10 +1192,17 @@ export function newInAppMessageEmail(props: NewInAppMessageEmailProps): {
   subject: string;
   html: string;
 } {
+  const hasCompanyInSender =
+    props.senderCompany &&
+    props.senderName &&
+    (props.senderName.toLowerCase().includes(props.senderCompany.toLowerCase()) ||
+      (props.senderName.toLowerCase().includes('b2b link') &&
+        props.senderCompany.toLowerCase().includes('b2b link')));
+
   const senderDisplay = props.senderCompany
-    ? props.senderName
+    ? props.senderName && !hasCompanyInSender
       ? `${props.senderName} (${props.senderCompany})`
-      : props.senderCompany
+      : props.senderName || props.senderCompany
     : props.senderName || 'Trade Partner';
 
   const count = props.messageCount && props.messageCount > 1 ? props.messageCount : 1;
@@ -1288,66 +1211,57 @@ export function newInAppMessageEmail(props: NewInAppMessageEmailProps): {
     props.subjectOrProduct?.includes('Broadcast') ||
     (props.senderRole === 'admin' && Boolean(props.subjectOrProduct?.includes('Announcement')));
 
-  const subject = isBroadcast
-    ? `[B2B LINK Announcement] ${props.subjectOrProduct || 'New Platform Broadcast'}`
-    : count > 1
-    ? `[B2B LINK] You have ${count} new messages from ${senderDisplay}`
-    : `[B2B LINK] New message from ${senderDisplay}${props.subjectOrProduct ? `: ${props.subjectOrProduct}` : ''}`;
+  const cleanTopic = (props.subjectOrProduct || '')
+    .replace(/^\[(B2B LINK Announcement|B2B LINK)\]\s*/i, '')
+    .trim();
 
-  const nameGreeting = props.recipientName ? `Hello ${escapeHtml(props.recipientName)},` : 'Hello,';
+  const subjectPrefix = isBroadcast
+    ? '[B2B LINK Announcement]'
+    : senderDisplay.toLowerCase().includes('b2b link')
+    ? ''
+    : '[B2B LINK]';
+
+  const subject = isBroadcast
+    ? `${subjectPrefix} ${cleanTopic || 'New Platform Broadcast'}`
+    : count > 1
+    ? `${subjectPrefix ? `${subjectPrefix} ` : ''}You have ${count} new messages from ${senderDisplay}`
+    : `${subjectPrefix ? `${subjectPrefix} ` : ''}New message from ${senderDisplay}${cleanTopic ? `: ${cleanTopic}` : ''}`;
+
+  const nameGreeting = props.recipientName ? `Hi <strong>${escapeHtml(props.recipientName)}</strong>,` : 'Hi,';
   const safeSenderDisplay = escapeHtml(senderDisplay);
-  const safeSubjectOrProduct = props.subjectOrProduct ? escapeHtml(props.subjectOrProduct) : '';
+  const safeSubjectOrProduct = cleanTopic ? escapeHtml(cleanTopic) : '';
+  const trimmedBody = props.messageText?.trim() || '';
+  const previewBody = trimmedBody.length > 800 ? `${trimmedBody.slice(0, 800)}…` : trimmedBody;
+  const safeMessageHtml = previewBody ? escapeHtml(previewBody).replace(/\r?\n/g, '<br />') : '';
 
   const content = `
-    <h1 style="font-size: 24px; font-weight: 800; color: #0B1F3A; margin: 0 0 12px 0;">
-      ${count > 1 ? 'New Messages Waiting' : 'New Message Waiting'}
-    </h1>
-    <p style="font-size: 15px; line-height: 1.6; color: #334155; margin: 0 0 16px 0;">
-      ${nameGreeting}
-    </p>
-    <p style="font-size: 15px; line-height: 1.6; color: #334155; margin: 0 0 20px 0;">
-      You have ${count > 1 ? `<strong>${count} new messages</strong>` : 'a new message'} waiting for you in your B2B LINK messaging center from <strong>${safeSenderDisplay}</strong>.
+    <p style="font-size: 14px; line-height: 1.5; color: #334155; margin: 0 0 14px 0;">
+      ${nameGreeting} ${
+        isBroadcast
+          ? `new broadcast from <strong>${safeSenderDisplay}</strong>`
+          : count > 1
+          ? `<strong>${safeSenderDisplay}</strong> sent you <strong>${count} new messages</strong>`
+          : `<strong>${safeSenderDisplay}</strong> sent you a message`
+      }${safeSubjectOrProduct ? ` regarding <strong>${safeSubjectOrProduct}</strong>` : ''}:
     </p>
 
     ${
-      safeSubjectOrProduct
-        ? `
-      <div style="background-color: #F8FAFC; border: 1px solid #E2E8F0; border-radius: 12px; padding: 14px 18px; margin-bottom: 20px;">
-        <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; color: #64748B; margin-bottom: 4px;">
-          Regarding / Context:
-        </div>
-        <div style="font-size: 14px; font-weight: 700; color: #0B1F3A;">
-          ${safeSubjectOrProduct}
-        </div>
-      </div>
-    `
+      safeMessageHtml
+        ? `<div style="background-color: #f1f5f9; border-left: 3px solid #0A6CFF; padding: 12px 16px; font-size: 14px; color: #0f172a; line-height: 1.55; border-radius: 0 6px 6px 0;">
+            ${safeMessageHtml}
+          </div>`
         : ''
     }
-
-    <div style="background-color: #F0F7FF; border: 1px solid #D0E2FF; border-left: 4px solid #0A6CFF; border-radius: 12px; padding: 16px 18px; margin-bottom: 24px;">
-      <p style="font-size: 13.5px; line-height: 1.6; color: #1E3A8A; margin: 0;">
-        🔒 <strong>Commercial Privacy Protected:</strong> Message contents and commercial negotiations are securely stored inside your verified B2B LINK trading desk.
-      </p>
-    </div>
-
-    <p style="font-size: 13.5px; color: #5B6B82; line-height: 1.6; margin: 0 0 16px 0;">
-      Please log in to your B2B LINK trading desk to review and reply directly to ${safeSenderDisplay}.
-    </p>
-
-    <div style="margin-top: 24px; font-size: 14px; line-height: 1.6; color: #334155;">
-      Kind regards,<br />
-      <strong>B2B LINK Notification Desk</strong>
-    </div>
   `;
 
   return {
     subject,
     html: emailWrapper(
-      count > 1 ? 'New messages waiting for you' : 'New message waiting for you',
-      'IN-APP MESSAGE',
+      isBroadcast ? 'Platform Broadcast' : count > 1 ? 'New Messages' : 'New Message',
+      isBroadcast ? 'BROADCAST' : 'MESSAGE',
       content,
       props.actionUrl,
-      'Open Messages & Reply'
+      isBroadcast ? 'View & Reply' : 'Reply Now'
     ),
   };
 }
