@@ -19,6 +19,7 @@ import {
   isLeadUnlocked,
   unlockLeadOnServer,
   getRemainingUnlocks,
+  isUnlockStateLoaded,
   fetchUnlockState,
   UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
@@ -881,7 +882,11 @@ function InquiriesContent() {
                               </div>
                             </div>
                             <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-white border border-slate-200 text-slate-700 shrink-0">
-                              {remainingUnlocks === Infinity ? 'Unlimited Unlocks' : `${remainingUnlocks} unlocks left`}
+                              {currentTier === 'gold' || remainingUnlocks === Infinity
+                        ? 'Unlimited Unlocks'
+                        : !companyId || !isUnlockStateLoaded(companyId)
+                        ? 'Loading credits...'
+                        : `${remainingUnlocks} unlocks left`}
                             </span>
                           </div>
 
@@ -1034,7 +1039,13 @@ function InquiriesContent() {
                       <span>
                         {isUnlocking
                           ? 'Unlocking...'
-                          : `Unlock Contact (${remainingUnlocks === Infinity ? 'Unlimited' : `${remainingUnlocks} left`})`}
+                          : `Unlock Contact (${
+                            currentTier === 'gold' || remainingUnlocks === Infinity
+                              ? 'Unlimited'
+                              : !companyId || !isUnlockStateLoaded(companyId)
+                              ? 'Loading...'
+                              : `${remainingUnlocks} left`
+                          })`}
                       </span>
                     </button>
                   </div>

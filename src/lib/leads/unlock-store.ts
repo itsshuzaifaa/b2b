@@ -161,6 +161,13 @@ export function isLeadUnlocked(companyId: string, leadId: string): boolean {
 }
 
 /**
+ * Returns whether authoritative unlock state has finished loading from the server for this company.
+ */
+export function isUnlockStateLoaded(companyId: string): boolean {
+  return Boolean(companyId && serverState.loaded && serverState.companyId === companyId);
+}
+
+/**
  * Returns remaining unlocks from the server-synchronized state.
  */
 export function getRemainingUnlocks(companyId: string, tier: MembershipTier = 'bronze'): number {

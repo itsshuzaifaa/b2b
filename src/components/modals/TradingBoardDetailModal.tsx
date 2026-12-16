@@ -7,6 +7,7 @@ import {
   isLeadUnlocked,
   unlockLeadOnServer,
   getRemainingUnlocks,
+  isUnlockStateLoaded,
   fetchUnlockState,
   UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
@@ -61,10 +62,15 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
   const [notes, setNotes] = useState('');
 
   const tier = (company?.membership_tier || company?.tier || 'bronze') as MembershipTier;
-  const remainingUnlocks = company ? getRemainingUnlocks(company.id, tier) : 2;
+  const [remainingUnlocks, setRemainingUnlocks] = useState<number | null>(() =>
+    company?.id && isUnlockStateLoaded(company.id) ? getRemainingUnlocks(company.id, tier) : null
+  );
+  const [unlockStateLoaded, setUnlockStateLoaded] = useState<boolean>(() =>
+    Boolean(company?.id && isUnlockStateLoaded(company.id))
+  );
 
   useEffect(() => {
-    if (!item) return;
+    if (!item || !isOpen) return;
     setUnitPrice(item.price ? String(item.price) : '');
     setTargetQuantity(item.moq || 10);
     setIsSuccess(false);
@@ -72,17 +78,24 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
 
     if (company?.id) {
       const sync = () => {
+        const loaded = isUnlockStateLoaded(company.id);
+        setUnlockStateLoaded(loaded);
+        if (loaded) {
+          setRemainingUnlocks(getRemainingUnlocks(company.id, tier));
+        }
         const unlocked = isLeadUnlocked(company.id, item.id);
         setIsUnlocked(unlocked || tier === 'gold');
       };
       sync();
-      void fetchUnlockState(company.id).then(sync);
+      void fetchUnlockState(company.id, true).then(sync);
       window.addEventListener(UNLOCK_EVENT_NAME, sync);
       return () => window.removeEventListener(UNLOCK_EVENT_NAME, sync);
     } else {
       setIsUnlocked(false);
+      setUnlockStateLoaded(false);
+      setRemainingUnlocks(null);
     }
-  }, [item, company, tier]);
+  }, [isOpen, item, company, tier]);
 
   useEffect(() => {
     if (!isOpen || !item) return;
@@ -126,6 +139,8 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
       });
       if (res.success) {
         setIsUnlocked(true);
+        setUnlockStateLoaded(true);
+        setRemainingUnlocks(res.remaining);
       } else if (res.code === 'QUOTA_EXHAUSTED') {
         setUpgradeModalOpen(true);
       } else {
@@ -513,7 +528,11 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
                           Verified corporate entity in <strong className="text-[#0B1F3A]">{item.location}</strong>. Unlock to view corporate email, direct trade desk line, and send a quotation or inquiry.
                         </p>
                         <div className="mt-2 text-[12px] text-[#0A6CFF] font-bold">
-                          {tier === 'gold' ? 'Unlimited Unlocks Available (Gold Membership)' : `${remainingUnlocks} unlock credits remaining`}
+                          {tier === 'gold' || remainingUnlocks === Infinity
+                        ? 'Unlimited Unlocks Available (Gold Membership)'
+                        : !unlockStateLoaded || remainingUnlocks === null
+                        ? 'Loading credit balance...'
+                        : `${remainingUnlocks} unlock ${remainingUnlocks === 1 ? 'credit' : 'credits'} remaining`}
                         </div>
                       </div>
                     )}

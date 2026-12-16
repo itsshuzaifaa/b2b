@@ -12,6 +12,7 @@ import {
   unlockLeadOnServer,
   getRemainingUnlocks,
   getUnlockedLeadIds,
+  isUnlockStateLoaded,
   fetchUnlockState,
   UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
@@ -576,13 +577,17 @@ function MatchingStockContent() {
               <Zap className="w-3 h-3 fill-[#0A6CFF]" />
               <span>Smart Trading Matches</span>
             </span>
-            {remainingUnlocks > 0 && remainingUnlocks !== Infinity ? (
-              <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
-                {remainingUnlocks} Unlocks Remaining
-              </span>
-            ) : remainingUnlocks === Infinity ? (
+            {currentTier === 'gold' || remainingUnlocks === Infinity ? (
               <span className="bg-purple-100 text-purple-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
                 Unlimited Unlocks (Gold)
+              </span>
+            ) : !companyId || !isUnlockStateLoaded(companyId) ? (
+              <span className="bg-slate-100 text-slate-600 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                Loading Credits...
+              </span>
+            ) : remainingUnlocks > 0 ? (
+              <span className="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
+                {remainingUnlocks} Unlocks Remaining
               </span>
             ) : (
               <span className="bg-rose-100 text-rose-800 text-[10px] font-extrabold px-2 py-0.5 rounded-full">
@@ -1161,8 +1166,10 @@ function MatchingStockContent() {
                         </button>
 
                         <div className="text-center text-[11px] text-slate-400 font-medium">
-                          {remainingUnlocks === Infinity ? (
+                          {currentTier === 'gold' || remainingUnlocks === Infinity ? (
                             'Unlimited unlocks on Gold Plan'
+                          ) : !companyId || !isUnlockStateLoaded(companyId) ? (
+                            <span>Loading credit balance...</span>
                           ) : (
                             <span>Uses 1 contact unlock ({remainingUnlocks} left)</span>
                           )}

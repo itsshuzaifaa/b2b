@@ -14,6 +14,7 @@ import {
   unlockLeadOnServer,
   getRemainingUnlocks,
   getUnlockedLeadIds,
+  isUnlockStateLoaded,
   fetchUnlockState,
   UNLOCK_EVENT_NAME,
 } from '@/lib/leads/unlock-store';
@@ -51,24 +52,36 @@ function ProductDetailContent() {
   const [isUnlocking, setIsUnlocking] = useState(false);
 
   const tier = (company?.membership_tier || company?.tier || 'bronze') as MembershipTier;
-  const remainingUnlocks = company ? getRemainingUnlocks(company.id, tier) : 2;
+  const [remainingUnlocks, setRemainingUnlocks] = useState<number | null>(() =>
+    company?.id && isUnlockStateLoaded(company.id) ? getRemainingUnlocks(company.id, tier) : null
+  );
+  const [unlockStateLoaded, setUnlockStateLoaded] = useState<boolean>(() =>
+    Boolean(company?.id && isUnlockStateLoaded(company.id))
+  );
 
   const refreshUnlocked = () => {
     if (company?.id) {
+      const loaded = isUnlockStateLoaded(company.id);
+      setUnlockStateLoaded(loaded);
+      if (loaded) {
+        setRemainingUnlocks(getRemainingUnlocks(company.id, tier));
+      }
       setUnlockedIds(getUnlockedLeadIds(company.id));
     } else {
       setUnlockedIds([]);
+      setUnlockStateLoaded(false);
+      setRemainingUnlocks(null);
     }
   };
 
   useEffect(() => {
     refreshUnlocked();
     if (company?.id) {
-      void fetchUnlockState(company.id).then(refreshUnlocked);
+      void fetchUnlockState(company.id, true).then(refreshUnlocked);
     }
     window.addEventListener(UNLOCK_EVENT_NAME, refreshUnlocked);
     return () => window.removeEventListener(UNLOCK_EVENT_NAME, refreshUnlocked);
-  }, [company]);
+  }, [company, tier]);
 
   useEffect(() => {
     let isMounted = true;
@@ -315,7 +328,7 @@ function ProductDetailContent() {
                   className={`w-full min-h-[48px] rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-all shadow-sm active:scale-[0.99] disabled:opacity-60 ${
                     isUnlocked
                       ? 'bg-[#0A6CFF] hover:bg-[#0857cf] text-white shadow-[#0A6CFF]/20'
-                      : remainingUnlocks > 0 || tier === 'gold'
+                      : !unlockStateLoaded || (remainingUnlocks !== null && remainingUnlocks > 0) || tier === 'gold'
                       ? 'bg-[#0A6CFF] hover:bg-[#0857cf] text-white shadow-[#0A6CFF]/25'
                       : 'bg-gradient-to-r from-amber-500 to-amber-600 hover:brightness-105 text-white shadow-amber-500/20'
                   }`}
@@ -326,9 +339,17 @@ function ProductDetailContent() {
                     <div className="flex items-center justify-center gap-2">
                       <Lock className="w-4 h-4 text-white shrink-0" />
                       <span>{isUnlocking ? 'Unlocking Contact...' : 'Unlock Contact'}</span>
-                      {(remainingUnlocks > 0 || tier === 'gold') && (
+                      {tier === 'gold' || remainingUnlocks === Infinity ? (
                         <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-white/20 text-white tracking-wide">
-                          {remainingUnlocks === Infinity ? 'Unlimited' : `${remainingUnlocks} Left`}
+                          Unlimited
+                        </span>
+                      ) : !unlockStateLoaded || remainingUnlocks === null ? (
+                        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-white/20 text-white tracking-wide">
+                          Loading...
+                        </span>
+                      ) : (
+                        <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-white/20 text-white tracking-wide">
+                          {remainingUnlocks} Left
                         </span>
                       )}
                     </div>
