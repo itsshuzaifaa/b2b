@@ -782,7 +782,7 @@ export async function processInactivityReminders(
       const wtbs = await fetchAllRows<any>((from, to) =>
         admin
           .from('wtb_requests')
-          .select('id, buyer_email, buyer_company_id, status')
+          .select('id, buyer_email, buyer_user_id, status')
           .eq('status', 'open')
           .order('id', { ascending: true })
           .range(from, to)
@@ -792,8 +792,8 @@ export async function processInactivityReminders(
           const em = String(w.buyer_email).toLowerCase().trim();
           wtbCountsByEmail.set(em, (wtbCountsByEmail.get(em) || 0) + 1);
         }
-        if (w.buyer_company_id) {
-          wtbCountsByCompanyId.set(w.buyer_company_id, (wtbCountsByCompanyId.get(w.buyer_company_id) || 0) + 1);
+        if (w.buyer_user_id) {
+          wtbCountsByCompanyId.set(w.buyer_user_id, (wtbCountsByCompanyId.get(w.buyer_user_id) || 0) + 1);
         }
       });
     } catch {}

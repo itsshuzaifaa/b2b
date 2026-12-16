@@ -174,7 +174,7 @@ export async function POST(req: NextRequest) {
       } else if (targetType === 'lead') {
         const { data: wtb } = await admin
           .from('wtb_requests')
-          .select('id, buyer_user_id, buyer_company_id, buyer_name, buyer_email, buyer_phone, buyer_company, status')
+          .select('id, buyer_user_id, buyer_name, buyer_email, buyer_phone, buyer_company, status')
           .eq('id', targetId)
           .maybeSingle();
 
@@ -186,7 +186,6 @@ export async function POST(req: NextRequest) {
           auth.isAdmin ||
           wtb.status === 'open' ||
           wtb.buyer_user_id === auth.user.id ||
-          wtb.buyer_company_id === companyId ||
           (callerEmail && wtb.buyer_email?.toLowerCase().trim() === callerEmail);
 
         if (!isAllowed) {
@@ -209,7 +208,7 @@ export async function POST(req: NextRequest) {
 
       const { data: wtb } = await admin
         .from('wtb_requests')
-        .select('id, buyer_user_id, buyer_company_id, buyer_name, buyer_email, buyer_phone, buyer_company, status')
+        .select('id, buyer_user_id, buyer_name, buyer_email, buyer_phone, buyer_company, status')
         .eq('id', targetId)
         .maybeSingle();
 
@@ -221,7 +220,6 @@ export async function POST(req: NextRequest) {
         auth.isAdmin ||
         wtb.status === 'open' ||
         wtb.buyer_user_id === auth.user.id ||
-        wtb.buyer_company_id === companyId ||
         (callerEmail && wtb.buyer_email?.toLowerCase().trim() === callerEmail);
 
       if (!isAllowed) {
@@ -316,7 +314,7 @@ export async function POST(req: NextRequest) {
           .maybeSingle(),
         admin
           .from('wtb_requests')
-          .select('id, buyer_user_id, buyer_company_id, buyer_name, buyer_email, buyer_phone, buyer_company')
+          .select('id, buyer_user_id, buyer_name, buyer_email, buyer_phone, buyer_company')
           .eq('id', wtbId)
           .maybeSingle(),
       ]);
@@ -333,7 +331,6 @@ export async function POST(req: NextRequest) {
       const isSeller = prod.company_id === companyId;
       const isBuyer =
         wtb.buyer_user_id === auth.user.id ||
-        wtb.buyer_company_id === companyId ||
         (callerEmail && wtb.buyer_email?.toLowerCase().trim() === callerEmail);
 
       if (!auth.isAdmin && !isSeller && !isBuyer) {
@@ -385,7 +382,7 @@ export async function POST(req: NextRequest) {
 
       const rows = Array.isArray(existingRows) ? existingRows : [];
       const alreadyUnlocked = rows.some(
-        (r: any) => String(r.target_id) === targetId && String(r.target_type) === targetType
+        (r: any) => String(r.target_id) === targetId
       );
       const currentUsed = rows.length;
 
@@ -417,17 +414,14 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      const { error: insertErr } = await (admin.from('contact_unlocks') as any).upsert(
-        {
-          company_id: companyId,
-          unlocked_by: auth.user.id,
-          target_id: targetId,
-          target_type: targetType,
-        },
-        { onConflict: 'company_id,target_type,target_id', ignoreDuplicates: true }
-      );
+      const { error: insertErr } = await (admin.from('contact_unlocks') as any).insert({
+        company_id: companyId,
+        unlocked_by: auth.user.id,
+        target_id: targetId,
+        target_type: targetType,
+      });
 
-      if (insertErr) {
+      if (insertErr && insertErr.code !== '23505') {
         console.error('[UNLOCK FALLBACK INSERT ERROR]', insertErr);
         return NextResponse.json(
           { success: false, error: 'Failed to save contact unlock. Please try again.' },
@@ -442,7 +436,7 @@ export async function POST(req: NextRequest) {
       const finalUsed = typeof newCount === 'number' ? newCount : currentUsed + 1;
       return NextResponse.json({
         success: true,
-        alreadyUnlocked: false,
+        alreadyUnlocked: insertErr?.code === '23505',
         tier,
         used: finalUsed,
         limit: unlimited ? null : limit,

@@ -122,7 +122,7 @@ BEGIN
 
   INSERT INTO public.contact_unlocks (company_id, unlocked_by, target_id, target_type)
   VALUES (p_company_id, p_user_id, v_clean_target, p_target_type)
-  ON CONFLICT (company_id, target_type, target_id) DO NOTHING;
+  ON CONFLICT DO NOTHING;
 
   SELECT count(*)::integer
   INTO v_used

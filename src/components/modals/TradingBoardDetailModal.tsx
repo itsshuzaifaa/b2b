@@ -320,61 +320,35 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
         });
         convId = conversation?.id || `conv-wtb-${item.id}-${company?.id || 'anon'}`;
       } else {
-        // Submit Product Inquiry for WTS
-        await createProductInquiry({
+        // Submit single unified Product Inquiry for WTS (no duplicate startMarketplaceInquiry call)
+        const quoteNote = `Formal Quote/Inquiry submitted: ${targetQuantity} units at ${item.currency}${parsedPrice.toFixed(2)} / unit.${notes ? ` Note: ${notes}` : ''}`;
+        const inqRes = await createProductInquiry({
           productId: item.id,
           buyerName: company?.contact_name || company?.name || 'Commercial Buyer',
           buyerEmail: company?.email || 'buyer@b2blink.eu',
+          buyerPhone: company?.phone || undefined,
           buyerCompanyId: company?.id,
           targetQuantity,
           offeredPrice: parsedPrice,
-          message: notes || `Inquiry for ${targetQuantity} units at ${item.currency}${parsedPrice.toFixed(2)}.`,
+          message: quoteNote,
         });
 
-        const targetSellerCompId = (item as any).companyId || (item as any).company_id || 'supplier-co';
+        if (!inqRes.success) {
+          setErrorMsg(inqRes.error || 'Failed to submit inquiry. Please try again.');
+          setIsSubmitting(false);
+          return;
+        }
 
-        // Also ensure conversation exists in chat
-        const prodMock: Product = {
-          id: item.id,
-          company_id: targetSellerCompId,
-          title: item.description,
-          description: item.description,
-          brand: item.brand,
-          category_slug: item.category.toLowerCase().replace(/\s+/g, '-'),
-          unit_price: item.price,
-          quantity_available: item.qty,
-          moq: item.moq,
-          status: 'active',
-          is_hot: true,
-          created_at: new Date().toISOString(),
-          company: {
-            id: targetSellerCompId,
-            name: item.companyName,
-            contact_name: item.contactName,
-            email: item.contactEmail,
-            role: 'seller',
-            membership_tier: 'gold',
-            approval_status: 'approved',
-            categories: [item.category],
-            created_at: new Date().toISOString(),
-          },
-        };
-        const quoteNote = `Formal Quote/Inquiry submitted: ${targetQuantity} units at ${item.currency}${parsedPrice.toFixed(2)} / unit.${notes ? ` Note: ${notes}` : ''}`;
-        const conv = startMarketplaceInquiry(
-          prodMock,
-          company,
-          company?.contact_name || company?.name || 'Verified Trader',
-          company?.email || '',
-          company?.phone || '',
-          quoteNote
-        );
-        convId = conv.id;
+        convId = inqRes.inquiryId || '';
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('b2b_messages_updated'));
+        }
       }
-      setRedirectConvId(convId);
+      setRedirectConvId(convId || null);
       setIsSuccess(true);
       setTimeout(() => {
         onClose();
-        router.push(`/dashboard/inquiries?id=${convId}`);
+        router.push(convId ? `/dashboard/inquiries?id=${convId}` : '/dashboard/inquiries');
       }, 1000);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Error submitting request.');

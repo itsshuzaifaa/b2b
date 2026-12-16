@@ -54,7 +54,7 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
         .select('id, company_name, contact_name, contact_email, phone, role, tier, created_at')
         .order('created_at', { ascending: false }),
       supabase.from('products').select('company_id'),
-      supabase.from('wtb_requests').select('buyer_company_id, buyer_email'),
+      supabase.from('wtb_requests').select('buyer_user_id, buyer_email'),
     ]);
 
     if (error || !companies) {
@@ -70,10 +70,8 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
       }
     });
 
-    (wtbRequests || []).forEach((w: { buyer_company_id?: string | null; buyer_email?: string | null }) => {
-      if (w.buyer_company_id) {
-        listingsByCompany.set(w.buyer_company_id, (listingsByCompany.get(w.buyer_company_id) || 0) + 1);
-      } else if (w.buyer_email) {
+    (wtbRequests || []).forEach((w: { buyer_user_id?: string | null; buyer_email?: string | null }) => {
+      if (w.buyer_email) {
         const em = w.buyer_email.toLowerCase().trim();
         listingsByEmail.set(em, (listingsByEmail.get(em) || 0) + 1);
       }
