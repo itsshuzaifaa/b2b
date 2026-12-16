@@ -47,6 +47,8 @@ function ProductDetailContent() {
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [unlockedIds, setUnlockedIds] = useState<string[]>([]);
   const [unlockFeedback, setUnlockFeedback] = useState<string | null>(null);
+  const [unlockFeedbackType, setUnlockFeedbackType] = useState<'success' | 'error'>('success');
+  const [isUnlocking, setIsUnlocking] = useState(false);
 
   const tier = (company?.membership_tier || company?.tier || 'bronze') as MembershipTier;
   const remainingUnlocks = company ? getRemainingUnlocks(company.id, tier) : 2;
@@ -117,25 +119,33 @@ function ProductDetailContent() {
     }
 
     // Attempt to unlock lead on server
-    const res = await unlockLeadOnServer({
-      companyId: company.id,
-      targetId: product.id,
-      targetType: 'product',
-    });
-    if (res.success) {
-      setUnlockFeedback(
-        `Supplier contact unlocked! (${
-          res.remaining === Infinity ? 'Unlimited' : `${res.remaining} remaining`
-        })`
-      );
-      setTimeout(() => setUnlockFeedback(null), 3500);
-      refreshUnlocked();
-      setInquiryOpen(true);
-    } else if (res.code === 'QUOTA_EXHAUSTED') {
-      setUpgradeModalOpen(true);
-    } else {
-      setUnlockFeedback(res.error || 'Failed to unlock supplier contact.');
-      setTimeout(() => setUnlockFeedback(null), 3500);
+    setIsUnlocking(true);
+    setUnlockFeedback(null);
+    try {
+      const res = await unlockLeadOnServer({
+        companyId: company.id,
+        targetId: product.id,
+        targetType: 'product',
+      });
+      if (res.success) {
+        setUnlockFeedbackType('success');
+        setUnlockFeedback(
+          `Supplier contact unlocked! (${
+            res.remaining === Infinity ? 'Unlimited' : `${res.remaining} remaining`
+          })`
+        );
+        setTimeout(() => setUnlockFeedback(null), 4000);
+        refreshUnlocked();
+        setInquiryOpen(true);
+      } else if (res.code === 'QUOTA_EXHAUSTED') {
+        setUpgradeModalOpen(true);
+      } else {
+        setUnlockFeedbackType('error');
+        setUnlockFeedback(res.error || 'Failed to unlock supplier contact. Please try again.');
+        setTimeout(() => setUnlockFeedback(null), 5000);
+      }
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -327,11 +337,31 @@ function ProductDetailContent() {
                 <button
                   type="button"
                   onClick={handleDirectChat}
-                  className="w-full min-h-[46px] rounded-full bg-[#EBF3FF] hover:bg-[#DCEBFF] text-[#0A6CFF] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors border border-[#0A6CFF]/20"
+                  disabled={isUnlocking}
+                  className="w-full min-h-[46px] rounded-full bg-[#EBF3FF] hover:bg-[#DCEBFF] text-[#0A6CFF] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors border border-[#0A6CFF]/20 disabled:opacity-60"
                 >
                   <MessageSquare className="w-4 h-4" />
-                  <span>{isUnlocked ? 'Contact & Chat with Seller' : 'Unlock & Contact Seller'}</span>
+                  <span>
+                    {isUnlocking
+                      ? 'Unlocking Contact...'
+                      : isUnlocked
+                      ? 'Contact & Chat with Seller'
+                      : 'Unlock & Contact Seller'}
+                  </span>
                 </button>
+
+                {unlockFeedback && (
+                  <div
+                    role="status"
+                    className={`p-3.5 rounded-2xl text-[13px] font-semibold border ${
+                      unlockFeedbackType === 'error'
+                        ? 'bg-red-50 border-red-200 text-red-700'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                    }`}
+                  >
+                    {unlockFeedback}
+                  </div>
+                )}
               </div>
 
               {/* Supplier Verification Card */}

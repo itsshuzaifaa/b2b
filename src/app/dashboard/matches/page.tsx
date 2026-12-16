@@ -77,6 +77,7 @@ function MatchingStockContent() {
   const [selectedFilter, setSelectedFilter] = useState<'all' | 'wtb' | 'wts' | 'unlocked' | 'quoted'>('all');
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [feedbackNotice, setFeedbackNotice] = useState<string | null>(null);
+  const [feedbackType, setFeedbackType] = useState<'success' | 'error'>('success');
 
   // Distinct Counterparty Analytics State
   const [distinctPairs, setDistinctPairs] = useState<Array<{
@@ -365,12 +366,14 @@ function MatchingStockContent() {
           })
         );
       }
+      setFeedbackType('success');
       setFeedbackNotice(`Successfully unlocked match & counterparty details! You can now view the product and send an official quotation.`);
       setTimeout(() => setFeedbackNotice(null), 5000);
       setUnlockTrigger((prev) => prev + 1);
     } else if (res.code === 'QUOTA_EXHAUSTED') {
       setUpgradeModalOpen(true);
     } else {
+      setFeedbackType('error');
       setFeedbackNotice(res.error || 'Failed to unlock contact. Please try again.');
       setTimeout(() => setFeedbackNotice(null), 5000);
     }
@@ -615,17 +618,32 @@ function MatchingStockContent() {
         </div>
       </div>
 
-      {/* Real-time Feedback Notice */}
+      {/* Real-time Feedback Toast (visible regardless of scroll position) */}
       {feedbackNotice && (
-        <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-[13px] font-medium flex items-center justify-between gap-3 animate-in fade-in duration-200 shadow-2xs">
+        <div
+          role="status"
+          className={`fixed bottom-6 right-6 z-50 max-w-md p-4 rounded-2xl border text-[13px] font-semibold flex items-center justify-between gap-3 shadow-2xl animate-in fade-in slide-in-from-bottom-2 duration-200 ${
+            feedbackType === 'error'
+              ? 'bg-red-50 border-red-200 text-red-800'
+              : 'bg-emerald-50 border-emerald-200 text-emerald-900'
+          }`}
+        >
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            {feedbackType === 'error' ? (
+              <AlertCircle className="w-5 h-5 text-red-600 shrink-0" />
+            ) : (
+              <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+            )}
             <span>{feedbackNotice}</span>
           </div>
           <button
             type="button"
             onClick={() => setFeedbackNotice(null)}
-            className="text-emerald-700 hover:text-emerald-900 p-1 rounded-lg transition cursor-pointer"
+            className={`p-1 rounded-lg transition cursor-pointer ${
+              feedbackType === 'error'
+                ? 'text-red-700 hover:text-red-900'
+                : 'text-emerald-700 hover:text-emerald-900'
+            }`}
           >
             <X className="w-4 h-4" />
           </button>
@@ -823,8 +841,13 @@ function MatchingStockContent() {
           </button>
         </div>
 
-        {/* Search */}
-        <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
+        {/* Search + Filtered Result Count */}
+        <div className="flex items-center gap-2.5 w-full sm:w-auto shrink-0">
+          {(searchQuery.trim() || selectedPairKey !== 'all' || matchTypeFilter !== 'all' || selectedFilter !== 'all') && (
+            <span className="text-[12px] font-bold text-[#0A6CFF] bg-blue-50 border border-blue-200 px-3 py-1.5 rounded-full whitespace-nowrap">
+              Showing {filteredMatches.length.toLocaleString()} of {matches.length.toLocaleString()}
+            </span>
+          )}
           <label htmlFor="matches-search" className="text-[12.5px] font-extrabold text-[#0B1F3A] shrink-0">
             Search
           </label>
@@ -896,6 +919,12 @@ function MatchingStockContent() {
             const isUnlocked = checkIsUnlocked(match);
             const isQuoted = checkIsQuoted(match);
             const isBarcodeMatch = match.matchType === 'exact_barcode';
+            const isBuyerView = Boolean(companyId && match.sellerCompanyId !== companyId);
+            const counterpartyName = isBuyerView
+              ? match.sellerCompanyName || 'Verified Seller'
+              : match.buyerCompanyName || 'Verified Buyer';
+            const counterpartyEmail = isBuyerView ? match.sellerEmail : match.buyerEmail;
+            const counterpartyPhone = isBuyerView ? match.sellerPhone : match.buyerPhone;
             const totalDealValue = (match.wtbTargetPrice || 0) * (match.wtbTargetQuantity || 1);
 
             return (
@@ -913,7 +942,9 @@ function MatchingStockContent() {
                       <span>{match.confidence}% Match ({isBarcodeMatch ? 'Exact Barcode' : 'Title & Spec'})</span>
                     </span>
                     <span className="text-[#8A9BB0]">&bull;</span>
-                    <span className="font-semibold text-[#5B6B82]">Matched with Active Buying Order</span>
+                    <span className="font-semibold text-[#5B6B82]">
+                      {isBuyerView ? 'Matched with Active Seller Stock Lot' : 'Matched with Active Buying Order'}
+                    </span>
                   </div>
 
                   <div className="flex items-center gap-2">
@@ -942,7 +973,7 @@ function MatchingStockContent() {
                   <div className="lg:col-span-5 space-y-2 border-b lg:border-b-0 lg:border-r border-[#F1F5F9] pb-5 lg:pb-0 lg:pr-6">
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-black uppercase tracking-wider text-slate-400">
-                        Your Inventory Stock Lot
+                        {isBuyerView ? 'Matched Seller Stock Lot' : 'Your Inventory Stock Lot'}
                       </span>
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-slate-100 text-slate-700">
                         {match.wtsCondition || 'New'}
@@ -962,7 +993,7 @@ function MatchingStockContent() {
 
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12.5px] text-[#5B6B82]">
                       <div>
-                        Your Unit Price:{' '}
+                        {isBuyerView ? 'Seller Unit Price:' : 'Your Unit Price:'}{' '}
                         <strong className="text-[#0B1F3A]">
                           {match.wtsUnitPrice && match.wtsUnitPrice > 0
                             ? `€${match.wtsUnitPrice.toFixed(2)}`
@@ -996,7 +1027,7 @@ function MatchingStockContent() {
                   {/* Middle Column: Matched Buyer Demand Specifications (4 cols) */}
                   <div className="lg:col-span-4 space-y-2.5 border-b lg:border-b-0 lg:border-r border-[#F1F5F9] pb-5 lg:pb-0 lg:pr-6">
                     <span className="text-[11px] font-black uppercase tracking-wider text-[#0A6CFF]">
-                      Counterparty Purchase Requirement
+                      {isBuyerView ? 'Your Purchase Requirement' : 'Counterparty Purchase Requirement'}
                     </span>
 
                     <div>
@@ -1031,23 +1062,25 @@ function MatchingStockContent() {
                       <div className="flex items-center gap-2 font-bold mb-1">
                         <Building2 className={`w-3.5 h-3.5 ${isUnlocked ? 'text-emerald-600' : 'text-slate-400'}`} />
                         <span className="truncate">
-                          {isUnlocked ? match.buyerCompanyName : 'Verified European Tech Distributor'}
+                          {isUnlocked ? counterpartyName : 'Verified European Tech Distributor'}
                         </span>
                       </div>
 
                       {isUnlocked ? (
                         <div className="space-y-0.5 text-[11.5px] text-[#0B1F3A]">
-                          <div className="flex items-center gap-1.5 text-slate-700">
-                            <Mail className="w-3 h-3 text-slate-400" />
-                            <a href={`mailto:${match.buyerEmail}`} className="hover:underline font-semibold text-[#0A6CFF]">
-                              {match.buyerEmail}
-                            </a>
-                          </div>
-                          {match.buyerPhone && (
+                          {counterpartyEmail && (
+                            <div className="flex items-center gap-1.5 text-slate-700">
+                              <Mail className="w-3 h-3 text-slate-400" />
+                              <a href={`mailto:${counterpartyEmail}`} className="hover:underline font-semibold text-[#0A6CFF]">
+                                {counterpartyEmail}
+                              </a>
+                            </div>
+                          )}
+                          {counterpartyPhone && (
                             <div className="flex items-center gap-1.5 text-slate-700">
                               <Phone className="w-3 h-3 text-slate-400" />
-                              <a href={`tel:${match.buyerPhone}`} className="hover:underline font-semibold">
-                                {match.buyerPhone}
+                              <a href={`tel:${counterpartyPhone}`} className="hover:underline font-semibold">
+                                {counterpartyPhone}
                               </a>
                             </div>
                           )}

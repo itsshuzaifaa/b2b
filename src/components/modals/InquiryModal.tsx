@@ -101,21 +101,17 @@ function InquiryDialogContent({
       });
 
       if (res.success) {
-        const conv = startMarketplaceInquiry(
-          product,
-          company,
-          company?.contact_name || company?.name || 'Commercial Buyer',
-          company?.email || '',
-          company?.phone || '',
-          notes || `Commercial Inquiry: ${targetQuantity} units at €${parsedPrice.toFixed(2)} / unit.`
-        );
-        setCreatedConvId(conv.id);
+        const inquiryId = res.inquiryId || null;
+        setCreatedConvId(inquiryId);
         setIsSuccess(true);
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('b2b_messages_updated'));
+        }
         if (onSuccess) onSuccess();
 
         setTimeout(() => {
           onClose();
-          router.push(`/dashboard/inquiries?id=${conv.id}`);
+          router.push(inquiryId ? `/dashboard/inquiries?id=${inquiryId}` : '/dashboard/inquiries');
         }, 800);
       } else {
         setErrorMsg(res.error || 'Failed to dispatch inquiry.');

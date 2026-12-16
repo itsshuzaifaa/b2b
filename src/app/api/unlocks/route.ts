@@ -366,6 +366,92 @@ export async function POST(req: NextRequest) {
       p_target_type: targetType,
     });
 
+    if (rpcErr?.code === '42883') {
+      // Fallback when live DB has unpatched unlock_contact_atomic (enum btrim cast error 42883)
+      console.warn('[UNLOCK CONTACT RPC FALLBACK] Applying server-side unlock persistence due to RPC enum cast error.');
+      const { tier, limit, unlimited } = resolveTierAndLimit(auth.company?.tier);
+
+      const { data: existingRows, error: fetchErr } = await (admin.from('contact_unlocks') as any)
+        .select('id, target_id, target_type')
+        .eq('company_id', companyId);
+
+      if (fetchErr) {
+        console.error('[UNLOCK FALLBACK FETCH ERROR]', fetchErr);
+        return NextResponse.json(
+          { success: false, error: 'Failed to process contact unlock. Please try again.' },
+          { status: 500 }
+        );
+      }
+
+      const rows = Array.isArray(existingRows) ? existingRows : [];
+      const alreadyUnlocked = rows.some(
+        (r: any) => String(r.target_id) === targetId && String(r.target_type) === targetType
+      );
+      const currentUsed = rows.length;
+
+      if (alreadyUnlocked) {
+        return NextResponse.json({
+          success: true,
+          alreadyUnlocked: true,
+          tier,
+          used: currentUsed,
+          limit: unlimited ? null : limit,
+          remaining: unlimited ? null : Math.max(0, limit - currentUsed),
+          unlimited,
+          contact,
+        });
+      }
+
+      if (!unlimited && currentUsed >= limit) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'QUOTA_EXHAUSTED',
+            error: `You have reached your limit of ${limit} contact unlocks on the ${tier.toUpperCase()} plan. Please upgrade to unlock more.`,
+            used: currentUsed,
+            limit,
+            remaining: 0,
+            unlimited: false,
+          },
+          { status: 403 }
+        );
+      }
+
+      const { error: insertErr } = await (admin.from('contact_unlocks') as any).upsert(
+        {
+          company_id: companyId,
+          unlocked_by: auth.user.id,
+          target_id: targetId,
+          target_type: targetType,
+        },
+        { onConflict: 'company_id,target_type,target_id', ignoreDuplicates: true }
+      );
+
+      if (insertErr) {
+        console.error('[UNLOCK FALLBACK INSERT ERROR]', insertErr);
+        return NextResponse.json(
+          { success: false, error: 'Failed to save contact unlock. Please try again.' },
+          { status: 500 }
+        );
+      }
+
+      const { count: newCount } = await (admin.from('contact_unlocks') as any)
+        .select('id', { count: 'exact', head: true })
+        .eq('company_id', companyId);
+
+      const finalUsed = typeof newCount === 'number' ? newCount : currentUsed + 1;
+      return NextResponse.json({
+        success: true,
+        alreadyUnlocked: false,
+        tier,
+        used: finalUsed,
+        limit: unlimited ? null : limit,
+        remaining: unlimited ? null : Math.max(0, limit - finalUsed),
+        unlimited,
+        contact,
+      });
+    }
+
     if (rpcErr || !rpcData) {
       console.error('[UNLOCK CONTACT RPC ERROR]', rpcErr);
       return NextResponse.json(

@@ -68,7 +68,7 @@ BEGIN
   END IF;
 
   -- Lock the company row FOR UPDATE to serialize concurrent unlock attempts for this company
-  SELECT lower(COALESCE(NULLIF(trim(tier), ''), 'bronze')), user_id
+  SELECT lower(COALESCE(NULLIF(trim(tier::text), ''), 'bronze')), user_id
   INTO v_tier, v_owner_user_id
   FROM public.companies
   WHERE id = p_company_id

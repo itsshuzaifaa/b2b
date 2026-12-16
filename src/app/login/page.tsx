@@ -26,6 +26,7 @@ function LoginFormContent() {
 
   // Verification Code State (for unconfirmed users or users whose window closed during verification)
   const [verifyEmail, setVerifyEmail] = useState('');
+  const [verifyEmailLocked, setVerifyEmailLocked] = useState(false);
   const [otp, setOtp] = useState('');
   const [verifyLoading, setVerifyLoading] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
@@ -46,20 +47,31 @@ function LoginFormContent() {
   // Check URL params or localStorage on mount
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const storedPendingEmail = localStorage.getItem('b2b_pending_signup_email');
+      const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+      const rawStoredPendingEmail = (localStorage.getItem('b2b_pending_signup_email') || '').trim().toLowerCase();
+      const storedPendingEmail = emailRegex.test(rawStoredPendingEmail) ? rawStoredPendingEmail : '';
+      if (rawStoredPendingEmail && !storedPendingEmail) {
+        localStorage.removeItem('b2b_pending_signup_email');
+      }
+
       const paramVerify = searchParams.get('verify');
-      const paramEmail = searchParams.get('email');
+      const rawParamEmail = (searchParams.get('email') || '').trim().toLowerCase();
+      const paramEmail = emailRegex.test(rawParamEmail) ? rawParamEmail : '';
 
       if (paramVerify === 'true' || searchParams.get('mode') === 'verify') {
         const initialEmail = paramEmail || storedPendingEmail || '';
         if (initialEmail) {
           setVerifyEmail(initialEmail);
+          setVerifyEmailLocked(true);
+        } else {
+          setVerifyEmailLocked(false);
         }
         setMode('verify_code');
         setCodeExpiresIn(15 * 60);
       } else if (storedPendingEmail && !identifier) {
         setIdentifier(storedPendingEmail);
         setVerifyEmail(storedPendingEmail);
+        setVerifyEmailLocked(true);
       }
     }
   }, [searchParams]);
@@ -134,11 +146,13 @@ function LoginFormContent() {
 
         // If credentials are valid but account email has not been confirmed yet:
         if (
-          errorCode === 'email_not_confirmed' ||
-          errorMsgLower.includes('email not confirmed') ||
-          errorMsgLower.includes('not confirmed')
+          (errorCode === 'email_not_confirmed' ||
+            errorMsgLower.includes('email not confirmed') ||
+            errorMsgLower.includes('not confirmed')) &&
+          /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(resolvedEmail)
         ) {
           setVerifyEmail(resolvedEmail);
+          setVerifyEmailLocked(true);
           setMode('verify_code');
           setErrorMsg(null);
           setVerifyError(null);
@@ -445,8 +459,15 @@ function LoginFormContent() {
                 <button
                   type="button"
                   onClick={() => {
-                    if (identifier && identifier.includes('@')) {
-                      setVerifyEmail(identifier.trim().toLowerCase());
+                    const cleanId = identifier.trim().toLowerCase();
+                    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanId)) {
+                      setVerifyEmail(cleanId);
+                      setVerifyEmailLocked(true);
+                    } else if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(verifyEmail)) {
+                      setVerifyEmailLocked(true);
+                    } else {
+                      setVerifyEmail('');
+                      setVerifyEmailLocked(false);
                     }
                     setMode('verify_code');
                     setErrorMsg(null);
@@ -503,7 +524,7 @@ function LoginFormContent() {
               <p className="text-[14px] text-[#5B6B82] leading-relaxed">
                 Your account is registered! Please enter the 6-digit verification code sent to{' '}
                 <strong className="text-[#0B1F3A] font-bold block sm:inline">
-                  {verifyEmail || 'your email'}
+                  {/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(verifyEmail) ? verifyEmail : 'your email'}
                 </strong>{' '}
                 to complete sign in.
               </p>
@@ -527,7 +548,7 @@ function LoginFormContent() {
 
             {/* Verification Form */}
             <form onSubmit={handleVerifyCode} className="space-y-5">
-              {!verifyEmail && (
+              {!verifyEmailLocked && (
                 <div>
                   <label className="block text-[14px] font-bold text-[#0B1F3A] mb-2">
                     Registered email address

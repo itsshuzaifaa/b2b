@@ -43,44 +43,78 @@ export async function POST(request: NextRequest) {
     const normalizedUsername = usernameToFind.replace(/[^a-z0-9]/g, '');
     const admin = createAdminClient();
 
-    // 2. Lookup candidate company
-    const { data: companies, error: compError } = await admin
-      .from('companies')
-      .select('id, user_id, contact_email, contact_name, company_name');
-
     let candidateEmail: string | null = null;
-    if (!compError && companies && companies.length > 0) {
-      const matchedCompany = companies.find((c: any) => {
-        if (!c.contact_email) return false;
 
-        const emailLower = (c.contact_email || '').toLowerCase();
-        if (emailLower.startsWith(`${usernameToFind}@`) || emailLower === usernameToFind) {
-          return true;
+    // 2a. Check Supabase Auth user_metadata.username first (supports registered & auto-generated usernames)
+    try {
+      let page = 1;
+      const perPage = 1000;
+      while (page <= 10 && !candidateEmail) {
+        const { data: usersPage, error: usersErr } = await admin.auth.admin.listUsers({
+          page,
+          perPage,
+        });
+        if (usersErr || !usersPage?.users?.length) break;
+
+        const matchedUser = usersPage.users.find((u) => {
+          const metaUsername = String(u.user_metadata?.username || '').trim().toLowerCase();
+          if (!metaUsername) return false;
+          return (
+            metaUsername === usernameToFind ||
+            (Boolean(normalizedUsername) && metaUsername.replace(/[^a-z0-9]/g, '') === normalizedUsername)
+          );
+        });
+
+        if (matchedUser?.email) {
+          candidateEmail = matchedUser.email.toLowerCase();
+          break;
         }
+        if (usersPage.users.length < perPage) break;
+        page += 1;
+      }
+    } catch (authLookupErr) {
+      console.warn('[LOOKUP USERNAME AUTH METADATA WARN]', authLookupErr);
+    }
 
-        const contactNameLower = (c.contact_name || '').toLowerCase();
-        if (
-          contactNameLower === usernameToFind ||
-          contactNameLower.replace(/\s+/g, '_') === usernameToFind ||
-          contactNameLower.replace(/[^a-z0-9]/g, '') === normalizedUsername
-        ) {
-          return true;
+    // 2b. Fallback lookup in companies table (contact_email prefix, contact_name, company_name)
+    if (!candidateEmail) {
+      const { data: companies, error: compError } = await admin
+        .from('companies')
+        .select('id, user_id, contact_email, contact_name, company_name');
+
+      if (!compError && companies && companies.length > 0) {
+        const matchedCompany = companies.find((c: any) => {
+          if (!c.contact_email) return false;
+
+          const emailLower = (c.contact_email || '').toLowerCase();
+          if (emailLower.startsWith(`${usernameToFind}@`) || emailLower === usernameToFind) {
+            return true;
+          }
+
+          const contactNameLower = (c.contact_name || '').toLowerCase();
+          if (
+            contactNameLower === usernameToFind ||
+            contactNameLower.replace(/\s+/g, '_') === usernameToFind ||
+            contactNameLower.replace(/[^a-z0-9]/g, '') === normalizedUsername
+          ) {
+            return true;
+          }
+
+          const compNameLower = (c.company_name || '').toLowerCase();
+          if (
+            compNameLower === usernameToFind ||
+            compNameLower.replace(/\s+/g, '_') === usernameToFind ||
+            compNameLower.replace(/[^a-z0-9]/g, '') === normalizedUsername
+          ) {
+            return true;
+          }
+
+          return false;
+        });
+
+        if (matchedCompany?.contact_email) {
+          candidateEmail = matchedCompany.contact_email.toLowerCase();
         }
-
-        const compNameLower = (c.company_name || '').toLowerCase();
-        if (
-          compNameLower === usernameToFind ||
-          compNameLower.replace(/\s+/g, '_') === usernameToFind ||
-          compNameLower.replace(/[^a-z0-9]/g, '') === normalizedUsername
-        ) {
-          return true;
-        }
-
-        return false;
-      });
-
-      if (matchedCompany?.contact_email) {
-        candidateEmail = matchedCompany.contact_email.toLowerCase();
       }
     }
 
