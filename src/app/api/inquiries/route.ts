@@ -496,11 +496,11 @@ async function notifyInAppMessageRecipient({
     if (!sellerEmail && threadRow.seller_company_id) {
       const { data: comp } = await supabase
         .from('companies')
-        .select('contact_email, email, contact_name, company_name')
+        .select('contact_email, contact_name, company_name')
         .eq('id', threadRow.seller_company_id)
         .maybeSingle();
       if (comp) {
-        sellerEmail = comp.contact_email || comp.email;
+        sellerEmail = comp.contact_email;
         if (comp.contact_name) sellerContactName = comp.contact_name;
         if (comp.company_name) sellerCompanyName = comp.company_name;
       }
@@ -514,11 +514,11 @@ async function notifyInAppMessageRecipient({
     if (!buyerEmail && threadRow.buyer_company_id) {
       const { data: bComp } = await supabase
         .from('companies')
-        .select('contact_email, email, contact_name, company_name')
+        .select('contact_email, contact_name, company_name')
         .eq('id', threadRow.buyer_company_id)
         .maybeSingle();
       if (bComp) {
-        buyerEmail = bComp.contact_email || bComp.email;
+        buyerEmail = bComp.contact_email;
         if (bComp.contact_name) buyerContactName = bComp.contact_name;
         if (bComp.company_name) buyerCompanyName = bComp.company_name;
       }

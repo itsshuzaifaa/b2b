@@ -676,16 +676,28 @@ export default function ListingsPage() {
           }),
         })
           .then(async (res) => {
-            const data = await res.json();
-            if (data.success && data.product) {
+            const data = await res.json().catch(() => null);
+            if (res.ok && data?.success && data.product) {
               const synced = updatedListings.map((item) =>
                 item.id === newItem.id ? { ...item, id: data.product.id } : item
               );
               saveListings(synced);
               window.dispatchEvent(new CustomEvent('b2b_listings_updated'));
+            } else {
+              // Roll back optimistic listing on quota or validation rejection
+              saveListings(listings);
+              setFeedbackMessage(
+                data?.error || 'Could not publish listing. Please check your plan limits and try again.'
+              );
+              setTimeout(() => setFeedbackMessage(null), 6000);
             }
           })
-          .catch((err) => console.warn('[SYNC PRODUCT ERROR]', err));
+          .catch((err) => {
+            console.warn('[SYNC PRODUCT ERROR]', err);
+            saveListings(listings);
+            setFeedbackMessage('Network error saving listing. Please try again.');
+            setTimeout(() => setFeedbackMessage(null), 6000);
+          });
       }
     }
 

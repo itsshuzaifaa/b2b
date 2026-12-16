@@ -29,7 +29,7 @@ export async function POST(req: NextRequest) {
     if (companyId) {
       const { data: byId } = await admin
         .from('companies')
-        .select('id, user_id, approval_status, company_name, tier, contact_email')
+        .select('id, user_id, approval_status, company_name, contact_name, phone, tier, contact_email')
         .eq('id', companyId)
         .maybeSingle();
       comp = byId;
@@ -37,7 +37,7 @@ export async function POST(req: NextRequest) {
       if (!comp) {
         const { data: byUserId } = await admin
           .from('companies')
-          .select('id, user_id, approval_status, company_name, tier, contact_email')
+          .select('id, user_id, approval_status, company_name, contact_name, phone, tier, contact_email')
           .eq('user_id', companyId)
           .maybeSingle();
         comp = byUserId;
@@ -46,7 +46,8 @@ export async function POST(req: NextRequest) {
 
     // 2. If company still doesn't exist, auto-create it with Gold tier (or specified tier)
     if (!comp) {
-      const targetTier = (tier || 'gold').toLowerCase();
+      const rawTier = String(tier || 'gold').toLowerCase();
+      const targetTier = rawTier === 'gold' ? 'gold' : rawTier === 'silver' ? 'silver' : 'bronze';
 
       // Resolve user_id: check if companyId is an auth user ID or look up auth user by email
       let resolvedUserId: string | null = null;
@@ -82,7 +83,7 @@ export async function POST(req: NextRequest) {
           tier: targetTier,
           updated_at: new Date().toISOString(),
         })
-        .select('id, user_id, approval_status, company_name, tier, contact_email')
+        .select('id, user_id, approval_status, company_name, contact_name, phone, tier, contact_email')
         .maybeSingle();
 
       if (createError) {

@@ -244,17 +244,15 @@ export async function processMatchesForNewProduct(newProduct: {
 
         // C. Record into product_inquiries with status 'smart_match' for database persistence
         try {
-          await admin.from('product_inquiries').insert({
+          const { error: matchInsErr } = await admin.from('product_inquiries').insert({
             product_id: newProduct.id || '00000000-0000-4000-a000-000000000001',
             seller_company_id: newProduct.company_id,
-            buyer_company_id: wtb.buyer_user_id || wtb.buyer_company_id || null,
             buyer_company: wtb.buyer_company || wtb.buyer_name,
             buyer_name: wtb.buyer_name,
             buyer_email: wtb.buyer_email,
             buyer_phone: wtb.buyer_phone,
-            target_quantity: Number(wtb.target_quantity) || 1,
+            requested_quantity: Number(wtb.target_quantity) || 1,
             target_price: Number(wtb.target_price) || 0,
-            offered_price: Number(newProduct.unit_price) || 0,
             message: JSON.stringify({
               type: 'trade_match',
               matchId,
@@ -263,10 +261,14 @@ export async function processMatchesForNewProduct(newProduct: {
               wtbId: wtb.id,
               wtbProductName: wtb.product_name,
               wtsTitle: newProduct.title,
+              offeredPrice: Number(newProduct.unit_price) || 0,
               createdAt: matchRecord.createdAt,
             }),
             status: 'smart_match',
           } as any);
+          if (matchInsErr) {
+            console.warn('[RECORD MATCH IN DB ERROR]', matchInsErr.message);
+          }
         } catch (dbErr) {
           console.warn('[RECORD MATCH IN DB NOTICE]', dbErr);
         }
@@ -439,17 +441,15 @@ export async function processMatchesForNewWtb(newWtb: {
 
         // C. Record into product_inquiries with status 'smart_match'
         try {
-          await admin.from('product_inquiries').insert({
+          const { error: matchInsErr } = await admin.from('product_inquiries').insert({
             product_id: prod.id,
             seller_company_id: prod.company_id,
-            buyer_company_id: buyerId || null,
             buyer_company: newWtb.buyer_company || newWtb.buyer_name,
             buyer_name: newWtb.buyer_name,
             buyer_email: newWtb.buyer_email,
             buyer_phone: newWtb.buyer_phone,
-            target_quantity: Number(newWtb.target_quantity) || 1,
+            requested_quantity: Number(newWtb.target_quantity) || 1,
             target_price: Number(newWtb.target_price) || 0,
-            offered_price: Number(prod.unit_price) || 0,
             message: JSON.stringify({
               type: 'trade_match',
               matchId,
@@ -458,10 +458,14 @@ export async function processMatchesForNewWtb(newWtb: {
               wtbId: newWtb.id,
               wtbProductName: newWtb.product_name,
               wtsTitle: prod.title,
+              offeredPrice: Number(prod.unit_price) || 0,
               createdAt: matchRecord.createdAt,
             }),
             status: 'smart_match',
           } as any);
+          if (matchInsErr) {
+            console.warn('[RECORD WTB MATCH IN DB ERROR]', matchInsErr.message);
+          }
         } catch (dbErr) {
           console.warn('[RECORD MATCH IN DB NOTICE]', dbErr);
         }
@@ -669,14 +673,12 @@ export async function processBatchMatchesForProducts(
           inquiriesToInsert.push({
             product_id: prod.id || '00000000-0000-4000-a000-000000000001',
             seller_company_id: prod.company_id,
-            buyer_company_id: wtb.buyer_user_id || wtb.buyer_company_id || null,
             buyer_company: wtb.buyer_company || wtb.buyer_name,
             buyer_name: wtb.buyer_name,
             buyer_email: wtb.buyer_email,
             buyer_phone: wtb.buyer_phone,
-            target_quantity: Number(wtb.target_quantity) || 1,
+            requested_quantity: Number(wtb.target_quantity) || 1,
             target_price: Number(wtb.target_price) || 0,
-            offered_price: Number(prod.unit_price) || 0,
             message: JSON.stringify({
               type: 'trade_match',
               matchId,
@@ -685,6 +687,7 @@ export async function processBatchMatchesForProducts(
               wtbId: wtb.id,
               wtbProductName: wtb.product_name,
               wtsTitle: prod.title,
+              offeredPrice: Number(prod.unit_price) || 0,
               createdAt: matchRecord.createdAt,
             }),
             status: 'smart_match',
@@ -874,14 +877,12 @@ export async function processBatchMatchesForWtbs(
           inquiriesToInsert.push({
             product_id: prod.id,
             seller_company_id: prod.company_id,
-            buyer_company_id: buyerId || null,
             buyer_company: wtb.buyer_company || wtb.buyer_name,
             buyer_name: wtb.buyer_name,
             buyer_email: wtb.buyer_email,
             buyer_phone: wtb.buyer_phone,
-            target_quantity: Number(wtb.target_quantity) || 1,
+            requested_quantity: Number(wtb.target_quantity) || 1,
             target_price: Number(wtb.target_price) || 0,
-            offered_price: Number(prod.unit_price) || 0,
             message: JSON.stringify({
               type: 'trade_match',
               matchId,
@@ -890,6 +891,7 @@ export async function processBatchMatchesForWtbs(
               wtbId: wtb.id,
               wtbProductName: wtb.product_name,
               wtsTitle: prod.title,
+              offeredPrice: Number(prod.unit_price) || 0,
               createdAt: matchRecord.createdAt,
             }),
             status: 'smart_match',

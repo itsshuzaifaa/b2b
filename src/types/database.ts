@@ -1,7 +1,7 @@
 export type UserRole = 'admin' | 'seller' | 'buyer';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'suspended';
 export type MembershipTier = 'bronze' | 'silver' | 'gold';
-export type ProductStatus = 'active' | 'inactive' | 'sold_out' | 'draft' | 'unpublished';
+export type ProductStatus = 'active' | 'draft' | 'out_of_stock' | 'archived' | 'inactive' | 'sold_out' | 'unpublished';
 export type ProductCondition =
   | 'New'
   | 'CPO'

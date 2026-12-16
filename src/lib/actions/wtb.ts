@@ -5,6 +5,7 @@ import { requireApprovedUser, requireAdmin, requireUser, AuthError } from '@/lib
 import { processWtbNotificationQueue } from '@/lib/email/dispatcher';
 import { processMatchesForNewWtb } from '@/lib/matching/match-service';
 import { checkCombinedListingQuota } from '@/lib/listings/quota';
+import { fetchAllRows } from '@/lib/supabase/paginate';
 import type { WtbRequest } from '@/types/database';
 
 export interface WtbInput {
@@ -378,21 +379,16 @@ export async function getBuyerWtbRequests(buyerEmail?: string): Promise<WtbReque
     if (!effectiveEmail) return [];
     const admin = createAdminClient();
 
-    const queryPromise = admin
-      .from('wtb_requests')
-      .select('*')
-      .ilike('buyer_email', effectiveEmail)
-      .order('created_at', { ascending: false })
-      .limit(60);
-
-    const timeoutPromise = new Promise<{ data: any[]; error: any }>((resolve) =>
-      setTimeout(() => resolve({ data: [], error: null }), 3000)
+    const data = await fetchAllRows<any>((from, to) =>
+      admin
+        .from('wtb_requests')
+        .select('*')
+        .ilike('buyer_email', effectiveEmail)
+        .order('created_at', { ascending: false })
+        .range(from, to)
     );
 
-    const { data, error } = await Promise.race([queryPromise, timeoutPromise]);
-
-    if (error || !data) {
-      console.warn('[GET BUYER WTB ERROR]', error?.message);
+    if (!data || data.length === 0) {
       return [];
     }
 

@@ -236,7 +236,14 @@ export async function getBuyerInquiries(buyerCompanyId?: string): Promise<any[]>
     const callerEmail = (auth.company?.contact_email || auth.user.email || '').toLowerCase().trim();
     query = query.ilike('buyer_email', callerEmail);
   } else if (buyerCompanyId) {
-    query = query.eq('buyer_company_id', buyerCompanyId);
+    const { data: targetComp } = await admin
+      .from('companies')
+      .select('contact_email')
+      .eq('id', buyerCompanyId)
+      .maybeSingle();
+    const targetEmail = (targetComp?.contact_email || '').toLowerCase().trim();
+    if (!targetEmail) return [];
+    query = query.ilike('buyer_email', targetEmail);
   }
 
   const { data, error } = await query.order('created_at', { ascending: false });

@@ -49,6 +49,7 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
   const [isUnlocked, setIsUnlocked] = useState(false);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isUnlocking, setIsUnlocking] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [redirectConvId, setRedirectConvId] = useState<string | null>(null);
@@ -113,18 +114,25 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
       router.push('/login?redirect=/marketplace');
       return;
     }
+    if (isUnlocking) return;
 
-    const res = await unlockLeadOnServer({
-      companyId: company.id,
-      targetId: item.id,
-      targetType: isBuy ? 'wtb' : 'product',
-    });
-    if (res.success) {
-      setIsUnlocked(true);
-    } else if (res.code === 'QUOTA_EXHAUSTED') {
-      setUpgradeModalOpen(true);
-    } else {
-      setErrorMsg(res.error || 'Failed to unlock contact. Please try again.');
+    setErrorMsg(null);
+    setIsUnlocking(true);
+    try {
+      const res = await unlockLeadOnServer({
+        companyId: company.id,
+        targetId: item.id,
+        targetType: isBuy ? 'wtb' : 'product',
+      });
+      if (res.success) {
+        setIsUnlocked(true);
+      } else if (res.code === 'QUOTA_EXHAUSTED') {
+        setUpgradeModalOpen(true);
+      } else {
+        setErrorMsg(res.error || 'Failed to unlock contact. Please try again.');
+      }
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -537,16 +545,27 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
                       <button
                         type="button"
                         onClick={handleUnlock}
-                        className="px-5 py-2.5 rounded-full bg-[#0A6CFF] hover:bg-[#0857cf] text-white font-bold text-[13px] flex items-center justify-center gap-2 transition shadow-xs cursor-pointer"
+                        disabled={isUnlocking}
+                        className="px-5 py-2.5 rounded-full bg-[#0A6CFF] hover:bg-[#0857cf] text-white font-bold text-[13px] flex items-center justify-center gap-2 transition shadow-xs cursor-pointer disabled:opacity-60"
                       >
                         <Unlock className="w-4 h-4" />
-                        <span>Unlock Contact (1 Credit)</span>
+                        <span>{isUnlocking ? 'Unlocking...' : 'Unlock Contact (1 Credit)'}</span>
                       </button>
                     )}
                   </div>
                 </div>
               </div>
             </div>
+
+            {errorMsg && (
+              <div
+                role="alert"
+                className="p-3.5 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-[13px] text-red-700 font-semibold"
+              >
+                <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
+                <span>{errorMsg}</span>
+              </div>
+            )}
 
             {/* FORM TO SUBMIT INQUIRY OR QUOTE */}
             {isSuccess ? (
@@ -598,10 +617,17 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
                   <button
                     type="button"
                     onClick={handleUnlock}
-                    className="w-full sm:w-auto px-7 py-3 rounded-full bg-[#0A6CFF] hover:bg-[#0857cf] text-white font-bold text-[13.5px] flex items-center justify-center gap-2 shadow-xs transition cursor-pointer"
+                    disabled={isUnlocking}
+                    className="w-full sm:w-auto px-7 py-3 rounded-full bg-[#0A6CFF] hover:bg-[#0857cf] text-white font-bold text-[13.5px] flex items-center justify-center gap-2 shadow-xs transition cursor-pointer disabled:opacity-60"
                   >
                     <Unlock className="w-4 h-4" />
-                    <span>{isBuy ? 'Unlock Lead to Quote (1 Credit)' : 'Unlock Contact to Message (1 Credit)'}</span>
+                    <span>
+                      {isUnlocking
+                        ? 'Unlocking Contact...'
+                        : isBuy
+                        ? 'Unlock Lead to Quote (1 Credit)'
+                        : 'Unlock Contact to Message (1 Credit)'}
+                    </span>
                   </button>
                   <button
                     type="button"
@@ -617,13 +643,6 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
                 <div className="text-[14px] font-black text-[#0B1F3A] uppercase tracking-wider">
                   {isBuy ? 'Submit Quotation to Buyer' : 'Submit Wholesale Inquiry to Seller'}
                 </div>
-
-                {errorMsg && (
-                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 flex items-center gap-2 text-[13px] text-red-700 font-medium">
-                    <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
-                    <span>{errorMsg}</span>
-                  </div>
-                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>

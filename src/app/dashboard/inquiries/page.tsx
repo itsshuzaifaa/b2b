@@ -72,6 +72,13 @@ function InquiriesContent() {
   const currentTier = ((company?.tier || company?.membership_tier || 'bronze') as string).toLowerCase() as MembershipTier;
   const remainingUnlocks = company ? getRemainingUnlocks(company.id, currentTier) : 0;
 
+  const [isUnlocking, setIsUnlocking] = useState(false);
+  const [unlockError, setUnlockError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setUnlockError(null);
+  }, [activeConversationId]);
+
   useEffect(() => {
     if (!companyId) return;
     void fetchUnlockState(companyId);
@@ -250,21 +257,33 @@ function InquiriesContent() {
       router.push(`/login?redirect=/dashboard/inquiries?id=${activeConv?.id || ''}`);
       return;
     }
-    if (!activeConv) return;
+    if (!activeConv || isUnlocking) return;
 
-    const res = await unlockLeadOnServer({
-      companyId: company.id,
-      targetId: activeConv.id,
-      targetType: 'inquiry',
-    });
-    if (!res.success) {
-      setUpgradeModalConfig({
-        title: res.code === 'QUOTA_EXHAUSTED' ? 'Upgrade to Unlock Trader Contact' : 'Unable to Unlock Contact',
-        subtitle: res.error || 'You have reached your contact unlock limit on your current plan. Upgrade to immediately reveal verified counterparty emails, phone numbers, and company credentials.',
+    setUnlockError(null);
+    setIsUnlocking(true);
+    try {
+      const res = await unlockLeadOnServer({
+        companyId: company.id,
+        targetId: activeConv.id,
+        targetType: 'inquiry',
       });
-      setUpgradeModalOpen(true);
-    } else {
-      setUnlockTrigger((prev) => prev + 1);
+      if (!res.success) {
+        if (res.code === 'QUOTA_EXHAUSTED') {
+          setUpgradeModalConfig({
+            title: 'Upgrade to Unlock Trader Contact',
+            subtitle:
+              res.error ||
+              'You have reached your contact unlock limit on your current plan. Upgrade to immediately reveal verified counterparty emails, phone numbers, and company credentials.',
+          });
+          setUpgradeModalOpen(true);
+        } else {
+          setUnlockError(res.error || 'Failed to unlock contact. Please try again.');
+        }
+      } else {
+        setUnlockTrigger((prev) => prev + 1);
+      }
+    } finally {
+      setIsUnlocking(false);
     }
   };
 
@@ -991,19 +1010,34 @@ function InquiriesContent() {
               {/* Chat Input Section */}
               {isMemberBroadcast && !isBroadcastOwner && !isContactUnlocked ? (
                 /* Gated locked bar */
-                <div className="p-4 bg-[#F8FAFC] border-t border-[#E2E8F0] flex flex-col sm:flex-row items-center justify-between gap-3">
-                  <div className="flex items-center gap-2 text-slate-700 text-[12px] font-medium">
-                    <Lock className="w-4 h-4 text-amber-500 shrink-0" />
-                    <span>Trader contact is locked. Unlock counterparty to send direct quotes, negotiate, or trade.</span>
+                <div className="p-4 bg-[#F8FAFC] border-t border-[#E2E8F0] space-y-2.5">
+                  {unlockError && (
+                    <div
+                      role="alert"
+                      className="p-2.5 px-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-[12px] font-semibold"
+                    >
+                      {unlockError}
+                    </div>
+                  )}
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-slate-700 text-[12px] font-medium">
+                      <Lock className="w-4 h-4 text-amber-500 shrink-0" />
+                      <span>Trader contact is locked. Unlock counterparty to send direct quotes, negotiate, or trade.</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleUnlockBroadcastContact}
+                      disabled={isUnlocking}
+                      className="w-full sm:w-auto px-4 py-2 rounded-full bg-[#0A6CFF] hover:bg-[#0857CF] text-white text-[12px] font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      <Unlock className="w-3.5 h-3.5" />
+                      <span>
+                        {isUnlocking
+                          ? 'Unlocking...'
+                          : `Unlock Contact (${remainingUnlocks === Infinity ? 'Unlimited' : `${remainingUnlocks} left`})`}
+                      </span>
+                    </button>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleUnlockBroadcastContact}
-                    className="w-full sm:w-auto px-4 py-2 rounded-full bg-[#0A6CFF] hover:bg-[#0857CF] text-white text-[12px] font-bold transition flex items-center justify-center gap-1.5 shadow-xs cursor-pointer shrink-0"
-                  >
-                    <Unlock className="w-3.5 h-3.5" />
-                    <span>Unlock Contact ({remainingUnlocks === Infinity ? 'Unlimited' : `${remainingUnlocks} left`})</span>
-                  </button>
                 </div>
               ) : (
                 <>

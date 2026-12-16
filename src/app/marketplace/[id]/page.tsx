@@ -311,7 +311,8 @@ function ProductDetailContent() {
                 <button
                   type="button"
                   onClick={handleInquire}
-                  className={`w-full min-h-[48px] rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-all shadow-sm active:scale-[0.99] ${
+                  disabled={isUnlocking}
+                  className={`w-full min-h-[48px] rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-all shadow-sm active:scale-[0.99] disabled:opacity-60 ${
                     isUnlocked
                       ? 'bg-[#0A6CFF] hover:bg-[#0857cf] text-white shadow-[#0A6CFF]/20'
                       : remainingUnlocks > 0 || tier === 'gold'
@@ -324,7 +325,7 @@ function ProductDetailContent() {
                   ) : (
                     <div className="flex items-center justify-center gap-2">
                       <Lock className="w-4 h-4 text-white shrink-0" />
-                      <span>Unlock Contact</span>
+                      <span>{isUnlocking ? 'Unlocking Contact...' : 'Unlock Contact'}</span>
                       {(remainingUnlocks > 0 || tier === 'gold') && (
                         <span className="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-white/20 text-white tracking-wide">
                           {remainingUnlocks === Infinity ? 'Unlimited' : `${remainingUnlocks} Left`}

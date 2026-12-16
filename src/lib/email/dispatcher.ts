@@ -495,7 +495,6 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
         .from('wtb_notifications_queue')
         .update({
           status: 'failed',
-          error_message: errorMsg,
         })
         .eq('id', id);
 
@@ -568,8 +567,6 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
         .from('wtb_notifications_queue')
         .update({
           status: 'sent',
-          sent_at: new Date().toISOString(),
-          error_message: null,
         })
         .in('id', queueIds);
 
@@ -580,7 +577,6 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
         .from('wtb_notifications_queue')
         .update({
           status: 'failed',
-          error_message: errorMsg,
         })
         .in('id', queueIds);
 
@@ -753,7 +749,7 @@ export async function processInactivityReminders(
       companies = await fetchAllRows<any>((from, to) =>
         admin
           .from('companies')
-          .select('id, user_id, company_name, contact_name, contact_email, role, approval_status, last_active_at, last_inactivity_reminder_at, created_at')
+          .select('id, user_id, company_name, contact_name, contact_email, role, approval_status, updated_at, created_at')
           .order('id', { ascending: true })
           .range(from, to)
       );
@@ -805,7 +801,7 @@ export async function processInactivityReminders(
         admin
           .from('products')
           .select('id, company_id, status')
-          .in('status', ['active', 'Hot'] as any)
+          .eq('status', 'active')
           .order('id', { ascending: true })
           .range(from, to)
       );

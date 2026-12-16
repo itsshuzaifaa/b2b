@@ -207,6 +207,8 @@ export async function syncMissingCampaignAccounts(): Promise<{
       if (u.user_metadata?.role === 'admin') continue;
       if (!syncedUserIds.has(u.id) && !syncedEmails.has(email)) {
         const meta = u.user_metadata || {};
+        const rawTier = String(meta.tier || 'bronze').toLowerCase();
+        const normalizedTier = rawTier === 'gold' ? 'gold' : rawTier === 'silver' ? 'silver' : 'bronze';
         toInsert.push({
           user_id: u.id,
           contact_email: email,
@@ -214,8 +216,8 @@ export async function syncMissingCampaignAccounts(): Promise<{
           company_name: meta.company_name || 'B2B Enterprise',
           phone: meta.phone || meta.whatsapp || '',
           role: 'seller',
-          tier: meta.tier || 'bronze',
-          status: 'pending',
+          tier: normalizedTier,
+          approval_status: 'pending',
         });
       }
     }

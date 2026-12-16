@@ -86,7 +86,7 @@ export async function POST(req: NextRequest) {
       // Query active products older than 14 days
       let activeQuery = admin
         .from('products')
-        .select('*, company:companies(id, contact_name, company_name, email, contact_email)')
+        .select('*, company:companies(id, contact_name, company_name, contact_email)')
         .eq('status', 'active')
         .lt('created_at', fourteenDaysAgo);
 
@@ -99,11 +99,11 @@ export async function POST(req: NextRequest) {
       if (expiredActiveProducts && expiredActiveProducts.length > 0) {
         const expiredIds = expiredActiveProducts.map((p) => p.id);
 
-        // Update them to inactive/unpublished
+        // Update them to archived (valid product_status enum)
         const { error: updateErr } = await admin
           .from('products')
           .update({
-            status: 'inactive',
+            status: 'archived',
             updated_at: new Date().toISOString(),
           })
           .in('id', expiredIds);
@@ -143,11 +143,11 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      // Query unpublished/inactive products older than 30 days -> permanently delete
+      // Query archived products older than 30 days -> permanently delete
       let unpublishedQuery = admin
         .from('products')
         .select('id')
-        .in('status', ['inactive', 'unpublished'])
+        .eq('status', 'archived')
         .lt('updated_at', thirtyDaysAgo);
 
       if (companyId) {
@@ -207,14 +207,14 @@ export async function GET(req: NextRequest) {
     // 1. Unpublish active products older than 14 days
     const { data: expiredActive } = await admin
       .from('products')
-      .select('*, company:companies(id, contact_name, company_name, email, contact_email)')
+      .select('*, company:companies(id, contact_name, company_name, contact_email)')
       .eq('status', 'active')
       .lt('created_at', fourteenDaysAgo);
 
     let unpublishedCount = 0;
     if (expiredActive && expiredActive.length > 0) {
       const ids = expiredActive.map((p) => p.id);
-      await admin.from('products').update({ status: 'inactive', updated_at: new Date().toISOString() }).in('id', ids);
+      await admin.from('products').update({ status: 'archived', updated_at: new Date().toISOString() }).in('id', ids);
       unpublishedCount = ids.length;
 
       for (const prod of expiredActive) {
@@ -249,7 +249,7 @@ export async function GET(req: NextRequest) {
     const { data: expiredUnpublished } = await admin
       .from('products')
       .select('id')
-      .in('status', ['inactive', 'unpublished'])
+      .eq('status', 'archived')
       .lt('updated_at', thirtyDaysAgo);
 
     let deletedCount = 0;

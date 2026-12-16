@@ -367,7 +367,12 @@ function MatchingStockContent() {
         );
       }
       setFeedbackType('success');
-      setFeedbackNotice(`Successfully unlocked match & counterparty details! You can now view the product and send an official quotation.`);
+      const isSellerMatch = match.sellerCompanyId === companyId;
+      setFeedbackNotice(
+        isSellerMatch
+          ? 'Successfully unlocked match & buyer details! You can now view the product and send an official quotation.'
+          : 'Successfully unlocked match & seller details! You can now view the listing and contact the seller directly.'
+      );
       setTimeout(() => setFeedbackNotice(null), 5000);
       setUnlockTrigger((prev) => prev + 1);
     } else if (res.code === 'QUOTA_EXHAUSTED') {
@@ -797,20 +802,39 @@ function MatchingStockContent() {
             </span>
           </button>
 
-          <button
-            type="button"
-            onClick={() => setSelectedFilter('wtb')}
-            className={`px-4 py-1.5 rounded-full text-[13px] font-bold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-              selectedFilter === 'wtb'
-                ? 'bg-blue-600 text-white shadow-xs'
-                : 'bg-white text-[#5B6B82] border border-[#EAEFF6] hover:bg-[#F8FAFC]'
-            }`}
-          >
-            <span>Waiting Buyers</span>
-            <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${selectedFilter === 'wtb' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'}`}>
-              <AnimatedNumber value={wtbMatchesCount} />
-            </span>
-          </button>
+          {(wtbMatchesCount > 0 || wtsMatchesCount === 0) && (
+            <button
+              type="button"
+              onClick={() => setSelectedFilter('wtb')}
+              className={`px-4 py-1.5 rounded-full text-[13px] font-bold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                selectedFilter === 'wtb'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white text-[#5B6B82] border border-[#EAEFF6] hover:bg-[#F8FAFC]'
+              }`}
+            >
+              <span>Waiting Buyers</span>
+              <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${selectedFilter === 'wtb' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'}`}>
+                <AnimatedNumber value={wtbMatchesCount} />
+              </span>
+            </button>
+          )}
+
+          {wtsMatchesCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setSelectedFilter('wts')}
+              className={`px-4 py-1.5 rounded-full text-[13px] font-bold transition cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
+                selectedFilter === 'wts'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'bg-white text-[#5B6B82] border border-[#EAEFF6] hover:bg-[#F8FAFC]'
+              }`}
+            >
+              <span>Matching Sellers</span>
+              <span className={`text-[11px] px-1.5 py-0.2 rounded-full font-bold ${selectedFilter === 'wts' ? 'bg-white/20 text-white' : 'bg-blue-50 text-blue-700'}`}>
+                <AnimatedNumber value={wtsMatchesCount} />
+              </span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1098,14 +1122,24 @@ function MatchingStockContent() {
                   <div className="lg:col-span-3 flex flex-col gap-2.5">
                     {isUnlocked ? (
                       <>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenQuoteModal(match)}
-                          className="w-full py-2.5 px-4 rounded-full bg-[#0A6CFF] hover:bg-[#0857CF] text-white font-bold text-[13px] flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer"
-                        >
-                          <Send className="w-3.5 h-3.5" />
-                          <span>Quote Them Now</span>
-                        </button>
+                        {isBuyerView ? (
+                          <Link
+                            href={`/marketplace/${match.wtsProductId}`}
+                            className="w-full py-2.5 px-4 rounded-full bg-[#0A6CFF] hover:bg-[#0857CF] text-white font-bold text-[13px] flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>View &amp; Contact Seller</span>
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuoteModal(match)}
+                            className="w-full py-2.5 px-4 rounded-full bg-[#0A6CFF] hover:bg-[#0857CF] text-white font-bold text-[13px] flex items-center justify-center gap-1.5 transition shadow-xs cursor-pointer"
+                          >
+                            <Send className="w-3.5 h-3.5" />
+                            <span>Quote Them Now</span>
+                          </button>
+                        )}
 
                         <Link
                           href="/dashboard/inquiries"

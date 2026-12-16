@@ -48,6 +48,16 @@ export async function GET(req: NextRequest) {
       }
     }
 
+function normalizeProductStatus(raw?: string | null): 'active' | 'draft' | 'out_of_stock' | 'archived' | null {
+  const s = (raw || '').toLowerCase().trim();
+  if (!s) return null;
+  if (s === 'active' || s === 'hot') return 'active';
+  if (s === 'draft') return 'draft';
+  if (s === 'out_of_stock' || s === 'sold_out') return 'out_of_stock';
+  if (s === 'archived' || s === 'inactive' || s === 'unpublished' || s === 'suspended') return 'archived';
+  return null;
+}
+
     const applyCommonFilters = (q: any) => {
       let next = q.neq('id', '00000000-0000-4000-a000-000000000001');
       if (productId) {
@@ -56,8 +66,9 @@ export async function GET(req: NextRequest) {
       if (companyId) {
         next = next.eq('company_id', companyId);
       }
-      if (statusFilter && ['active', 'suspended', 'inactive', 'sold_out', 'draft', 'unpublished'].includes(statusFilter)) {
-        next = next.eq('status', statusFilter);
+      const normalizedStatusFilter = normalizeProductStatus(statusFilter);
+      if (normalizedStatusFilter) {
+        next = next.eq('status', normalizedStatusFilter);
       } else if (!productId && !showAll && !companyId) {
         next = next.eq('status', 'active');
       }
@@ -449,7 +460,16 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { ids, id, status = 'suspended' } = body || {};
+    const { ids, id, status: rawStatus = 'archived' } = body || {};
+    const rawStatusLower = String(rawStatus || 'archived').toLowerCase().trim();
+    const status =
+      rawStatusLower === 'active' || rawStatusLower === 'hot'
+        ? 'active'
+        : rawStatusLower === 'draft'
+        ? 'draft'
+        : rawStatusLower === 'out_of_stock' || rawStatusLower === 'sold_out'
+        ? 'out_of_stock'
+        : 'archived';
 
     let targetIds: string[] = [];
     if (Array.isArray(ids)) {

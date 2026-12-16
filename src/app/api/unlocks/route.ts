@@ -363,9 +363,9 @@ export async function POST(req: NextRequest) {
       p_target_type: targetType,
     });
 
-    if (rpcErr?.code === '42883') {
-      // Fallback when live DB has unpatched unlock_contact_atomic (enum btrim cast error 42883)
-      console.warn('[UNLOCK CONTACT RPC FALLBACK] Applying server-side unlock persistence due to RPC enum cast error.');
+    if (rpcErr?.code === '42883' || rpcErr?.code === '42P10') {
+      // Fallback when live DB has unpatched unlock_contact_atomic (enum btrim 42883 or ON CONFLICT 42P10)
+      console.warn('[UNLOCK CONTACT RPC FALLBACK] Applying server-side unlock persistence due to RPC error:', rpcErr.code);
       const { tier, limit, unlimited } = resolveTierAndLimit(auth.company?.tier);
 
       const { data: existingRows, error: fetchErr } = await (admin.from('contact_unlocks') as any)
