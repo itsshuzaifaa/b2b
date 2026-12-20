@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const rawEmail = (body.email || '').trim().toLowerCase();
-    const code = (body.code || '').trim().replace(/\s+/g, '');
+    const code = (body.code || '').trim().replace(/[\s-]+/g, '');
 
     if (!rawEmail || !rawEmail.includes('@')) {
       return NextResponse.json(

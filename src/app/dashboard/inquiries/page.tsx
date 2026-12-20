@@ -12,8 +12,11 @@ import {
   markConversationAsRead,
   syncWithSupabase,
   isMessageSentByMe,
+  getStoredConversations,
+  saveStoredConversations,
   type InquiryConversation,
 } from '@/lib/messaging/messaging-store';
+import { CHAT_ATTACHMENT_ACCEPT, MAX_CHAT_ATTACHMENT_BYTES, isSupportedChatAttachment } from '@/lib/messaging/attachments';
 import { UpgradeMembershipModal } from '@/components/modals/UpgradeMembershipModal';
 import {
   isLeadUnlocked,
@@ -62,6 +65,9 @@ function InquiriesContent() {
   const [filterTab, setFilterTab] = useState<'all' | 'buyers' | 'admin' | 'broadcast'>('all');
   const [searchFilter, setSearchFilter] = useState('');
   const [replyText, setReplyText] = useState('');
+  const [isUploadingAttachment, setIsUploadingAttachment] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<{ conversationId: string; message: string } | null>(null);
+  const attachmentInput = useRef<HTMLInputElement>(null);
   const [unlockTrigger, setUnlockTrigger] = useState(0);
   const [upgradeModalOpen, setUpgradeModalOpen] = useState(false);
   const [upgradeModalConfig, setUpgradeModalConfig] = useState<{ title: string; subtitle: string } | null>(null);
@@ -285,6 +291,51 @@ function InquiriesContent() {
       }
     } finally {
       setIsUnlocking(false);
+    }
+  };
+
+  const handleAttachment = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file || !activeConv || activeConv.type !== 'buyer_seller' || isUploadingAttachment) return;
+
+    const conversationId = activeConv.id;
+    setAttachmentError(null);
+    if (!isSupportedChatAttachment(file.name) || !file.size || file.size > MAX_CHAT_ATTACHMENT_BYTES) {
+      setAttachmentError({ conversationId, message: 'Choose a supported, non-empty file up to 4 MB.' });
+      return;
+    }
+
+    setIsUploadingAttachment(true);
+    try {
+      const form = new FormData();
+      form.set('conversationId', conversationId);
+      form.set('file', file);
+      const response = await fetch('/api/inquiries', { method: 'POST', body: form });
+      const data = await response.json().catch(() => null);
+      if (!response.ok || !data?.conversation) {
+        throw new Error(data?.error || 'Could not share the file. Please try again.');
+      }
+      const saved: InquiryConversation = data.conversation;
+      const current = getStoredConversations();
+      const previous = current.find((conversation) => conversation.id === saved.id);
+      const returnedIds = new Set(saved.messages.map((message) => message.id));
+      const updated = {
+        ...previous,
+        ...saved,
+        messages: [...saved.messages, ...(previous?.messages || []).filter((message) => !returnedIds.has(message.id))],
+      };
+      saveStoredConversations(previous
+        ? current.map((conversation) => conversation.id === saved.id ? updated : conversation)
+        : [...current, updated], undefined, updated, true);
+      setConversations(getConversationsForUser(company));
+    } catch (error) {
+      setAttachmentError({
+        conversationId,
+        message: error instanceof Error ? error.message : 'Could not share the file. Please try again.',
+      });
+    } finally {
+      setIsUploadingAttachment(false);
     }
   };
 
@@ -1004,7 +1055,16 @@ function InquiriesContent() {
                             : 'bg-[#F0F4FA] text-[#0F172A] rounded-tl-xs'
                         }`}
                       >
-                        {m.text}
+                        {m.attachment ? (
+                          <a
+                            href={`/api/inquiries?conversationId=${encodeURIComponent(activeConv.id)}&attachment=${encodeURIComponent(m.attachment.id)}`}
+                            download={m.attachment.name}
+                            className="inline-flex items-center gap-2 underline underline-offset-2"
+                          >
+                            <Paperclip className="w-4 h-4 shrink-0" aria-hidden="true" />
+                            {m.attachment.name}
+                          </a>
+                        ) : m.text}
                       </div>
                     </div>
                   );
@@ -1079,11 +1139,25 @@ function InquiriesContent() {
 
                   {/* Bottom Input Bar */}
                   <div className="p-3.5 bg-white border-t border-[#F1F5F9]">
+                    {attachmentError?.conversationId === activeConv.id && (
+                      <p role="alert" className="mb-2 text-[12px] text-red-600">{attachmentError.message}</p>
+                    )}
+                    {isUploadingAttachment && <p role="status" className="mb-2 text-[12px] text-[#64748B]">Uploading file…</p>}
                     <form onSubmit={handleSend} className="flex items-center gap-2.5">
+                      <input
+                        ref={attachmentInput}
+                        type="file"
+                        accept={CHAT_ATTACHMENT_ACCEPT}
+                        onChange={handleAttachment}
+                        hidden
+                      />
                       <button
                         type="button"
                         title="Attach document or specification"
-                        className="w-9 h-9 rounded-full border border-[#E2E8F0] flex items-center justify-center text-[#64748B] hover:bg-[#F8FAFC] transition cursor-pointer shrink-0"
+                        aria-label="Attach document or specification"
+                        disabled={isUploadingAttachment || activeConv.type !== 'buyer_seller'}
+                        onClick={() => attachmentInput.current?.click()}
+                        className="w-9 h-9 rounded-full border border-[#E2E8F0] flex items-center justify-center text-[#64748B] hover:bg-[#F8FAFC] transition cursor-pointer shrink-0 disabled:opacity-50"
                       >
                         <Paperclip className="w-4 h-4 text-[#94A3B8]" />
                       </button>

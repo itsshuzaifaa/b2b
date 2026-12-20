@@ -195,7 +195,7 @@ function LoginFormContent() {
   const handleVerifyCode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const targetEmail = verifyEmail.trim().toLowerCase();
-    const cleanOtp = otp.trim().replace(/\s+/g, '');
+    const cleanOtp = otp.trim().replace(/[\s-]+/g, '');
 
     if (!targetEmail || !targetEmail.includes('@')) {
       setVerifyError('Please enter a valid corporate email address.');

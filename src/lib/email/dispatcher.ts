@@ -139,7 +139,7 @@ export async function sendNicheWtbAlertEmail(
   props: Omit<NicheWtbAlertEmailProps, 'actionUrl'> & { wtbRequestId: string }
 ): Promise<SendEmailResult> {
   const baseUrl = await getDynamicAppUrl();
-  const actionUrl = `${baseUrl}/dashboard/seller/wtb-board/${props.wtbRequestId}`;
+  const actionUrl = `${baseUrl}/dashboard/marketplace?tab=buy`;
   const { subject, html } = nicheWtbAlertEmail({ ...props, actionUrl });
   return sendEmail({ to: toEmail, subject, html });
 }
@@ -152,7 +152,7 @@ export async function sendExactBarcodeMatchEmail(
   props: Omit<ExactBarcodeMatchEmailProps, 'actionUrl'> & { wtbRequestId: string }
 ): Promise<SendEmailResult> {
   const baseUrl = await getDynamicAppUrl();
-  const actionUrl = `${baseUrl}/dashboard/seller/wtb-board/${props.wtbRequestId}?match=exact`;
+  const actionUrl = `${baseUrl}/dashboard/matches`;
   const { subject, html } = exactBarcodeMatchEmail({ ...props, actionUrl });
   return sendEmail({ to: toEmail, subject, html });
 }
@@ -232,7 +232,7 @@ export async function sendQuoteReceivedEmail(
   props: Omit<QuoteReceivedEmailProps, 'actionUrl'> & { quotationId?: string; wtbRequestId: string }
 ): Promise<SendEmailResult> {
   const baseUrl = await getDynamicAppUrl();
-  const actionUrl = `${baseUrl}/dashboard/buyer/wtb/${props.wtbRequestId}`;
+  const actionUrl = `${baseUrl}/dashboard/quotes`;
   const { subject, html } = quoteReceivedEmail({ ...props, actionUrl });
   return sendEmail({ to: toEmail, subject, html });
 }
@@ -417,7 +417,7 @@ export async function sendEmailChangeActivationNewEmail(
 }
 
 type QueueItemWithRelations = WtbNotificationQueue & {
-  wtb_request: WtbRequest | null;
+  wtb_request: (WtbRequest & { category?: { name: string } | null }) | null;
   seller_company: Company | null;
 };
 
@@ -426,7 +426,7 @@ type QueueItemWithRelations = WtbNotificationQueue & {
  * Fetches seller and WTB request details, dispatches appropriate emails,
  * and updates queue status to 'sent' or 'failed'.
  */
-export async function processWtbNotificationQueue(limit = 25): Promise<{
+export async function processWtbNotificationQueue(limit = 25, wtbRequestId?: string): Promise<{
   success: boolean;
   totalProcessed: number;
   sentCount: number;
@@ -435,16 +435,19 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
 }> {
   const adminClient = createAdminClient();
 
-  const { data: queueItems, error: fetchError } = await adminClient
+  const query = adminClient
     .from('wtb_notifications_queue')
     .select(`
       *,
-      wtb_request:wtb_requests(*),
+      wtb_request:wtb_requests(*, category:categories(name)),
       seller_company:companies(*)
     `)
     .eq('status', 'pending')
     .order('created_at', { ascending: true })
     .limit(limit);
+
+  if (wtbRequestId) query.eq('wtb_request_id', wtbRequestId);
+  const { data: queueItems, error: fetchError } = await query;
 
   if (fetchError) {
     console.error('[PROCESS WTB QUEUE ERROR]', fetchError);
@@ -538,7 +541,7 @@ export async function processWtbNotificationQueue(limit = 25): Promise<{
         dispatchResult = await sendNicheWtbAlertEmail(sellerEmail, {
           sellerName: group.sellerName,
           productName: wtb_request.product_name,
-          categoryName: wtb_request.category_slug,
+          categoryName: wtb_request.category?.name || wtb_request.category_slug || 'General',
           targetQuantity: wtb_request.target_quantity,
           targetPrice: wtb_request.target_price,
           wtbRequestId: wtb_request.id,

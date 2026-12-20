@@ -292,6 +292,7 @@ function MatchingStockContent() {
   };
 
   useEffect(() => {
+    if (authLoading) return;
     loadMatches();
 
     const handleUpdate = () => loadMatches();
@@ -308,7 +309,7 @@ function MatchingStockContent() {
       window.removeEventListener('b2b_lead_unlock_update', handleUnlockEvent);
       window.removeEventListener('b2b_quotes_updated', handleUnlockEvent);
     };
-  }, [companyId, userEmail]);
+  }, [authLoading, companyId, userEmail]);
 
   // Check if a specific match is unlocked
   const checkIsUnlocked = (match: TradeMatch): boolean => {

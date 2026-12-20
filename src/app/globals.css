@@ -2,7 +2,7 @@
 
 @theme {
   --font-sans: var(--font-manrope), system-ui, sans-serif;
-  --font-manrope: var(--font-manrope), system-ui, sans-serif;
+  --font-manrope: 'Manrope';
   --color-navy: #0B1F3A;
   --color-brand-blue: #0A6CFF;
   --color-brand-blue-hover: #0857cf;

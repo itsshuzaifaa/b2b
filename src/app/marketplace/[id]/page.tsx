@@ -40,7 +40,7 @@ function ProductDetailContent() {
   const productId = params?.id as string;
 
   const [product, setProduct] = useState<Product | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [loadedProductId, setLoadedProductId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const [inquiryOpen, setInquiryOpen] = useState(false);
@@ -84,31 +84,33 @@ function ProductDetailContent() {
   }, [company, tier]);
 
   useEffect(() => {
-    let isMounted = true;
     if (!productId) return;
 
-    fetch(`/api/products?id=${productId}`)
-      .then((res) => res.json())
+    const controller = new AbortController();
+    fetch(`/api/products?id=${encodeURIComponent(productId)}`, { signal: controller.signal })
+      .then((res) => {
+        if (!res.ok) throw new Error(`Product request failed (${res.status})`);
+        return res.json();
+      })
       .then((data) => {
-        if (!isMounted) return;
-        if (data.success && (data.product || (data.products && data.products.length > 0))) {
-          const found = data.product || data.products.find((p: Product) => p.id === productId) || data.products[0];
-          setProduct(found);
+        if (controller.signal.aborted) return;
+        if (data.success && data.product?.id === productId) {
+          setError(null);
+          setProduct(data.product);
         } else {
           setError('Product listing not found or has been archived.');
         }
       })
       .catch((err) => {
+        if (controller.signal.aborted) return;
         console.error('[PRODUCT LOAD ERROR]', err);
-        if (isMounted) setError('Failed to load product details.');
+        setError('Failed to load product details.');
       })
       .finally(() => {
-        if (isMounted) setIsLoading(false);
+        if (!controller.signal.aborted) setLoadedProductId(productId);
       });
 
-    return () => {
-      isMounted = false;
-    };
+    return () => controller.abort();
   }, [productId]);
 
   const isOwnProduct = Boolean(company?.id && product?.company_id === company.id);
@@ -167,7 +169,7 @@ function ProductDetailContent() {
     handleInquire();
   };
 
-  if (isLoading) {
+  if (loadedProductId !== productId) {
     return (
       <div className="min-h-screen bg-[#F3F6FB] pt-24 sm:pt-28 pb-16 lg:pb-24">
         <div className="max-w-[1160px] mx-auto px-5 sm:px-8">

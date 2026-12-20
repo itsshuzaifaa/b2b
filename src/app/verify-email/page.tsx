@@ -180,7 +180,7 @@ function VerifyEmailContent() {
     setErrorMsg(null);
 
     try {
-      const cleanOtp = otp.trim().replace(/\s+/g, '');
+      const cleanOtp = otp.trim().replace(/[\s-]+/g, '');
 
       // Strictly validate with server verification store (enforcing 15-minute expiration & latest-code rule)
       const serverRes = await fetch('/api/auth/verify-code', {

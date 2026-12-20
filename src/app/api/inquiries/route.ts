@@ -6,6 +6,7 @@ import type { ChatMessage, InquiryConversation } from '@/lib/messaging/messaging
 import { sendNewInAppMessageEmail } from '@/lib/email/dispatcher';
 import { enqueueMessageNotification } from '@/lib/presence/presence-tracker';
 import { enforceRateLimit } from '@/lib/rate-limit';
+import { CHAT_ATTACHMENT_BUCKET, MAX_CHAT_ATTACHMENT_BYTES, isSupportedChatAttachment } from '@/lib/messaging/attachments';
 
 interface RawInquiryRow {
   id: string;
@@ -47,6 +48,7 @@ function parseMessagesFromRow(rawMessage: string, row: RawInquiryRow): ChatMessa
         senderName: m.senderName || 'Anonymous',
         senderRole: m.senderRole || 'buyer',
         text: m.text || '',
+        attachment: m.attachment,
         timestamp: m.timestamp || row.created_at,
         isRead: m.isRead,
         isBroadcast: m.isBroadcast || row.status?.startsWith('broadcast'),
@@ -239,9 +241,53 @@ function rowToConversation(
   };
 }
 
+function canAccessTradeAttachment(
+  row: Pick<RawInquiryRow, 'seller_company_id' | 'buyer_email'> & { status?: string | null },
+  companyId?: string,
+  email?: string,
+) {
+  return !row.status?.startsWith('broadcast') && row.status !== 'admin_desk'
+    && (Boolean(companyId && row.seller_company_id === companyId)
+      || Boolean(email && row.buyer_email?.toLowerCase().trim() === email.toLowerCase().trim()));
+}
+
+async function downloadAttachment(conversationId: string, attachmentId: string) {
+  const auth = await requireApprovedUser();
+  if (auth.errorResponse) return auth.errorResponse;
+  const notFound = () => NextResponse.json({ error: 'Attachment not found.' }, { status: 404 });
+  if (!isValidUuid(conversationId) || !isValidUuid(attachmentId)) return notFound();
+
+  const admin = createAdminClient();
+  const { data: row } = await admin.from('product_inquiries')
+    .select('id, status, seller_company_id, buyer_email, message')
+    .eq('id', conversationId)
+    .maybeSingle();
+  if (!row || !canAccessTradeAttachment(row, auth.company?.id, auth.user.email)) return notFound();
+  const messages = parseMessagesFromRow(row.message, row as unknown as RawInquiryRow);
+  const attachment = messages.find((message) => message.attachment?.id === attachmentId)?.attachment;
+  if (!attachment || typeof attachment.name !== 'string') return notFound();
+
+  const { data: file, error } = await admin.storage.from(CHAT_ATTACHMENT_BUCKET)
+    .download(`${conversationId}/${attachmentId}`);
+  if (error || !file) return notFound();
+
+  const filename = encodeURIComponent(attachment.name).replace(/['()*]/g, (character) =>
+    `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return new Response(file, {
+    headers: {
+      'Content-Type': 'application/octet-stream',
+      'Content-Disposition': `attachment; filename*=UTF-8''${filename}`,
+      'Cache-Control': 'private, no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
 export async function GET(req: NextRequest) {
   try {
     const searchParams = req.nextUrl.searchParams;
+    const attachmentId = searchParams.get('attachment');
+    if (attachmentId) return await downloadAttachment(searchParams.get('conversationId') || '', attachmentId);
     const role = searchParams.get('role');
 
     const supabase = createAdminClient();
@@ -619,7 +665,26 @@ async function notifyInAppMessageRecipient({
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    let file: File | null = null;
+    let body;
+    if (req.headers.get('content-type')?.startsWith('multipart/form-data')) {
+      const contentLength = Number(req.headers.get('content-length'));
+      if (contentLength > MAX_CHAT_ATTACHMENT_BYTES + 32768) {
+        return NextResponse.json({ error: 'Attachments must be 4 MB or smaller.' }, { status: 413 });
+      }
+      const form = await req.formData();
+      const candidate = form.get('file');
+      if (!(candidate instanceof File) || !candidate.size || !isSupportedChatAttachment(candidate.name)) {
+        return NextResponse.json({ error: 'Choose a PDF, image, text file, spreadsheet, or Word document.' }, { status: 400 });
+      }
+      if (candidate.size > MAX_CHAT_ATTACHMENT_BYTES) {
+        return NextResponse.json({ error: 'Attachments must be 4 MB or smaller.' }, { status: 413 });
+      }
+      file = candidate;
+      body = { action: 'send_message', conversationId: form.get('conversationId'), message: { text: '' } };
+    } else {
+      body = await req.json();
+    }
     const { action } = body;
     const supabase = createAdminClient();
 
@@ -704,10 +769,11 @@ export async function POST(req: NextRequest) {
               });
 
               if (hasUnread) {
-                await supabase
-                  .from('product_inquiries')
-                  .update({ message: JSON.stringify(updatedMsgs) })
-                  .eq('id', conversationId);
+                await supabase.rpc('replace_inquiry_transcript', {
+                  p_id: conversationId,
+                  p_expected: row.message,
+                  p_message: JSON.stringify(updatedMsgs),
+                });
               }
             }
           }
@@ -956,7 +1022,7 @@ export async function POST(req: NextRequest) {
       if (rl) return rl;
 
       const { conversationId, message } = body;
-      if (!conversationId || !message?.text?.trim()) {
+      if (!conversationId || (!file && !message?.text?.trim())) {
         return NextResponse.json({ success: false, error: 'Missing conversationId or message text' }, { status: 400 });
       }
 
@@ -1079,6 +1145,11 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      if (file && (!isValidUuid(resolvedThreadId)
+        || !canAccessTradeAttachment(row, auth.company?.id, auth.user.email))) {
+        return NextResponse.json({ error: 'Files can only be shared in a private buyer–seller conversation.' }, { status: 403 });
+      }
+
       // Strictly take identity from session, never from client request body
       const effectiveSenderId = auth.isAdmin ? 'admin' : (auth.company?.id || auth.user.id);
       const effectiveSenderName = auth.isAdmin
@@ -1088,7 +1159,7 @@ export async function POST(req: NextRequest) {
         ? 'admin'
         : (isSeller || isSellerEmail ? 'seller' : 'buyer');
 
-      const existingMessages = parseMessagesFromRow(row.message, row as unknown as RawInquiryRow);
+      let existingMessages = parseMessagesFromRow(row.message, row as unknown as RawInquiryRow);
       const duplicateMsg = message.id
         ? existingMessages.find((m) => m.id === message.id)
         : undefined;
@@ -1104,41 +1175,53 @@ export async function POST(req: NextRequest) {
         isBroadcast: Boolean(message.isBroadcast),
       };
 
-      if (!duplicateMsg) {
-        existingMessages.push(newChatMessage);
+      let storagePath: string | undefined;
+      if (file) {
+        const id = crypto.randomUUID();
+        const name = file.name.replace(/[\\/\u0000-\u001f\u007f]/g, '_').slice(-180);
+        storagePath = `${resolvedThreadId}/${id}`;
+        const { error } = await supabase.storage.from(CHAT_ATTACHMENT_BUCKET)
+          .upload(storagePath, await file.arrayBuffer(), { contentType: 'application/octet-stream', upsert: false });
+        if (error) {
+          console.error('[CHAT ATTACHMENT UPLOAD ERROR]', error.message);
+          return NextResponse.json({ error: 'Could not upload the file. Please try again.' }, { status: 502 });
+        }
+        newChatMessage.attachment = { id, name };
+        newChatMessage.text = `Attachment: ${name}`;
       }
 
-      const { data: updatedRowData, error: updateErr } = await supabase
-        .from('product_inquiries')
-        .update({
-          message: JSON.stringify(existingMessages),
-        })
-        .eq('id', resolvedThreadId)
-        .select(`
-          id,
-          product_id,
-          seller_company_id,
-          buyer_name,
-          buyer_email,
-          buyer_phone,
-          buyer_company,
-          status,
-          message,
-          created_at,
-          products:products(id, title, unit_price, moq, image_urls),
-          seller_company:companies!seller_company_id(id, company_name, contact_name, contact_email)
-        `)
-        .maybeSingle();
+      let expectedMessages = row.message;
+      let updatedRow: RawInquiryRow | null = null;
+      for (let attempt = 0; attempt < 3 && !updatedRow; attempt++) {
+        const messages = existingMessages.some((m) => m.id === newChatMessage.id)
+          ? existingMessages
+          : [...existingMessages, newChatMessage];
+        const transcript = JSON.stringify(messages);
+        const { data: updated, error: updateErr } = await supabase.rpc('replace_inquiry_transcript', {
+          p_id: resolvedThreadId,
+          p_expected: expectedMessages,
+          p_message: transcript,
+        });
 
-      if (updateErr) {
-        console.error('[SEND MESSAGE UPDATE ERROR]', updateErr);
-        return NextResponse.json({ success: false, error: 'Failed to send message' }, { status: 500 });
+        if (updateErr) {
+          console.error('[SEND MESSAGE UPDATE ERROR]', updateErr);
+          break;
+        }
+        if (updated) {
+          updatedRow = { ...row, message: transcript } as unknown as RawInquiryRow;
+        } else {
+          const { data: current } = await supabase.from('product_inquiries')
+            .select('message').eq('id', resolvedThreadId).maybeSingle();
+          if (!current) break;
+          expectedMessages = current.message;
+          existingMessages = parseMessagesFromRow(current.message, row as unknown as RawInquiryRow);
+        }
       }
 
-      const updatedRow = (updatedRowData || {
-        ...(row as unknown as RawInquiryRow),
-        message: JSON.stringify(existingMessages),
-      }) as unknown as RawInquiryRow;
+      if (!updatedRow) {
+        if (storagePath) await supabase.storage.from(CHAT_ATTACHMENT_BUCKET).remove([storagePath]);
+        return NextResponse.json({ success: false, error: 'Failed to send message. Please try again.' }, { status: 500 });
+      }
 
       // Dispatch in-app message email notification to recipient
       void notifyInAppMessageRecipient({

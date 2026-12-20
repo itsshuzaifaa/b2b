@@ -39,10 +39,14 @@ export async function GET(req: NextRequest) {
 
     const [products, wtbs, unlockRows] = await Promise.all([
       fetchAllRows<any>((from, to) =>
-        admin.from('products').select('*, company:companies(*)').eq('status', 'active').range(from, to)
+        admin.from('products')
+          .select('id, company_id, title, barcode_or_sku, unit_price, quantity_available, created_at, company:companies(company_name, contact_email, phone)')
+          .eq('status', 'active')
+          .order('id')
+          .range(from, to), 1000, 4
       ).catch(() => []),
       fetchAllRows<any>((from, to) =>
-        admin.from('wtb_requests').select('*').eq('status', 'open').range(from, to)
+        admin.from('wtb_requests').select('*').eq('status', 'open').order('id').range(from, to), 1000, 4
       ).catch(() => []),
       !auth.isAdmin && callerCompanyId
         ? (admin.from('contact_unlocks') as any)
@@ -98,7 +102,8 @@ export async function GET(req: NextRequest) {
     const isWtbCaller = (wtb: any) => {
       const wtbBuyerEmail = (wtb.buyer_email || '').toLowerCase();
       return Boolean(
-        (callerCompanyId && (wtb.buyer_user_id === callerCompanyId || wtb.buyer_company_id === callerCompanyId)) ||
+        wtb.buyer_user_id === auth.user.id ||
+        (callerCompanyId && wtb.buyer_company_id === callerCompanyId) ||
         (callerEmail && wtbBuyerEmail === callerEmail)
       );
     };
@@ -131,6 +136,8 @@ export async function GET(req: NextRequest) {
       );
 
       if (evalResult.isMatch) {
+        const buyerCompanyId = (!auth.isAdmin && isWtbCaller(wtb) ? callerCompanyId : null)
+          || wtb.buyer_company_id || wtb.buyer_user_id;
         if (evalResult.matchType === 'exact_barcode') {
           exactBarcodeCount++;
         } else {
@@ -145,7 +152,7 @@ export async function GET(req: NextRequest) {
           sellerCompanyName: sellerName,
           sellerEmail: auth.isAdmin ? (prod.company?.email || prodSellerEmail) : '',
           sellerCompanyId: prod.company_id,
-          buyerCompanyId: wtb.buyer_company_id || wtb.buyer_user_id,
+          buyerCompanyId,
           totalMatches: 0,
           exactBarcodeMatches: 0,
           specMatches: 0,
@@ -184,7 +191,7 @@ export async function GET(req: NextRequest) {
           wtbBarcode: wtb.barcode_or_sku,
           wtbTargetPrice: Number(wtb.target_price) || 0,
           wtbTargetQuantity: Number(wtb.target_quantity) || 1,
-          buyerCompanyId: wtb.buyer_company_id || wtb.buyer_user_id,
+          buyerCompanyId,
           buyerCompanyName: buyerName,
           buyerEmail: isUnlocked ? wtb.buyer_email : null,
           buyerPhone: isUnlocked ? wtb.buyer_phone : null,
@@ -193,7 +200,7 @@ export async function GET(req: NextRequest) {
           wtsTitle: prod.title,
           wtsBarcode: prod.barcode_or_sku,
           wtsUnitPrice: Number(prod.unit_price) || 0,
-          wtsQuantityAvailable: Number(prod.quantity_available) || 1,
+          wtsQuantityAvailable: Number(prod.quantity_available ?? 0),
           wtsCondition: prod.condition || 'New',
           wtsLocation: 'EU Central Depot',
           sellerCompanyId: prod.company_id,

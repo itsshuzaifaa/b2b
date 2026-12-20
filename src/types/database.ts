@@ -402,6 +402,10 @@ export type Database = {
     };
     Views: Record<string, never>;
     Functions: {
+      replace_inquiry_transcript: {
+        Args: { p_id: string; p_expected: string; p_message: string }
+        Returns: boolean
+      }
       fn_get_seller_monthly_quote_usage: {
         Args: {
           p_company_id: string;

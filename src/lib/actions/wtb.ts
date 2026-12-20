@@ -198,7 +198,7 @@ export async function createWtbRequest(data: WtbInput): Promise<WtbActionResult>
     }
 
     // 4. Trigger processing of the wtb_notifications_queue asynchronously (non-blocking for ultra-fast response)
-    void processWtbNotificationQueue().catch((qErr) => {
+    void processWtbNotificationQueue(undefined, insertedWtb.id).catch((qErr) => {
       console.warn('[WTB QUEUE TRIGGER NOTICE]', qErr);
     });
 

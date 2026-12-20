@@ -84,39 +84,6 @@ export interface ListingItem {
   contactPhone?: string;
 }
 
-export const POPULAR_BRANDS = [
-  'Apple',
-  'Samsung',
-  'Sony',
-  'Dell',
-  'HP',
-  'Lenovo',
-  'LG',
-  'Microsoft',
-  'Xiaomi',
-  'Asus',
-  'Acer',
-  'Google',
-  'Huawei',
-  'Bose',
-  'JBL',
-  'Canon',
-  'Nikon',
-  'Philips',
-  'Braun',
-  'Logitech',
-  'Dyson',
-  'Nintendo',
-  'PlayStation',
-  'Anker',
-  'SanDisk',
-  'Bosch',
-  'DeWalt',
-  'Chanel',
-  'Dior',
-  'Other / Generic',
-];
-
 const STORAGE_KEY = 'b2b_seller_listings_v3';
 
 const INITIAL_LISTINGS: ListingItem[] = [];
@@ -214,9 +181,13 @@ export default function ListingsPage() {
                   ean: p.barcode_or_sku || 'n/a',
                   description: p.description || '',
                   unitPrice: Number(p.unit_price) || 0,
-                  available: Number(p.quantity_available) || 50,
+                  available: Number(p.quantity_available ?? 0),
                   moq: Number(p.moq) || 1,
-                  status: p.is_hot ? 'Hot' : 'Active',
+                  status: p.status === 'draft'
+                    ? 'Draft'
+                    : p.status !== 'active'
+                    ? 'Unpublished'
+                    : p.is_hot ? 'Hot' : 'Active',
                   createdAt: p.created_at || new Date().toISOString(),
                   company_id: company.id,
                   companyId: company.id,
@@ -227,8 +198,13 @@ export default function ListingsPage() {
                 }));
 
                 const mergedMap = new Map<string, ListingItem>();
-                dbMapped.forEach((item) => mergedMap.set(item.id, item));
                 currentWtsItems.forEach((item) => mergedMap.set(item.id, item));
+                dbMapped.forEach((item) => {
+                  const local = mergedMap.get(item.id);
+                  mergedMap.set(item.id, local
+                    ? { ...local, status: item.status, available: item.available }
+                    : item);
+                });
                 currentWtsItems = Array.from(mergedMap.values());
               }
             }

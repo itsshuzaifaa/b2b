@@ -119,6 +119,13 @@ function DashboardMarketplaceContent() {
           }))
         : [];
 
+      const wtbRequest = import('@/lib/actions/wtb')
+        .then(({ getPublicWtbRequests }) => getPublicWtbRequests())
+        .catch((error) => {
+          console.warn('Could not load live WTBs in dashboard marketplace:', error);
+          return [];
+        });
+
       // 3. Supabase live products (WTS) — paginated 20 per page + countOnly for tab badge
       let liveProducts: TradingBoardItem[] = [];
       try {
@@ -129,14 +136,17 @@ function DashboardMarketplaceContent() {
         if (catToLoad && catToLoad !== 'All categories') params.set('category', catToLoad);
         if (qToLoad) params.set('q', qToLoad);
 
+        const needsSeparateCount = tabToLoad === 'BUY' || params.has('category') || params.has('q');
         const [countRes, prodRes] = await Promise.all([
-          fetch('/api/products?countOnly=true', { cache: 'no-store' }),
+          needsSeparateCount
+            ? fetch('/api/products?countOnly=true', { cache: 'no-store' })
+            : Promise.resolve(null),
           tabToLoad === 'BUY'
             ? Promise.resolve(null)
             : fetch(`/api/products?${params.toString()}`, { cache: 'no-store' }),
         ]);
 
-        if (countRes.ok) {
+        if (countRes?.ok) {
           const countData = await countRes.json();
           if (typeof countData.totalCount === 'number') setServerSellCount(countData.totalCount);
         }
@@ -145,6 +155,7 @@ function DashboardMarketplaceContent() {
           const prodData = await prodRes.json();
           if (typeof prodData.totalCount === 'number') {
             setServerFilteredSellCount(prodData.totalCount);
+            if (!needsSeparateCount) setServerSellCount(prodData.totalCount);
           }
           if (prodData.success && Array.isArray(prodData.products)) {
             liveProducts = prodData.products.map((p: any) => ({
@@ -155,7 +166,7 @@ function DashboardMarketplaceContent() {
               itemCode: p.barcode_or_sku ? p.barcode_or_sku.slice(0, 8) : p.id.slice(0, 8),
               description: p.title + (p.description ? ` — ${p.description}` : ''),
               ean: p.barcode_or_sku || 'n/a',
-              qty: Number(p.quantity_available) || 50,
+              qty: Number(p.quantity_available ?? 0),
               condition: p.condition || 'New',
               price: Number(p.unit_price) || 0,
               pricingType: (p.description?.includes('POA') ? 'poa' : p.description?.includes('NEG') ? 'neg' : 'fixed'),
@@ -178,8 +189,7 @@ function DashboardMarketplaceContent() {
       // 4. Supabase live WTBs
       let liveWtbs: TradingBoardItem[] = [];
       try {
-        const { getPublicWtbRequests } = await import('@/lib/actions/wtb');
-        const supabaseWtbs = await getPublicWtbRequests();
+        const supabaseWtbs = await wtbRequest;
         if (Array.isArray(supabaseWtbs) && supabaseWtbs.length > 0) {
           liveWtbs = supabaseWtbs.map((req) => ({
             id: req.id,

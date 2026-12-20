@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
-import { Manrope } from 'next/font/google';
+import './fonts/manrope.css';
 import './globals.css';
 import { AuthProvider } from '@/lib/auth/auth-context';
 import { QueryProvider } from '@/components/providers/QueryProvider';
@@ -9,13 +9,6 @@ import { Footer } from '@/components/layout/Footer';
 import { LiveMessageToast } from '@/components/messaging/LiveMessageToast';
 import { LiveMessageNotifier } from '@/components/messaging/LiveMessageNotifier';
 import { CookieConsentBanner } from '@/components/cookies/CookieConsentBanner';
-
-const manrope = Manrope({
-  subsets: ['latin'],
-  weight: ['400', '500', '600', '700', '800'],
-  variable: '--font-manrope',
-  display: 'swap',
-});
 
 const appUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://b2blink.eu';
 
@@ -62,8 +55,11 @@ export default function RootLayout({
     <html
       lang="en"
       data-scroll-behavior="smooth"
-      className={`h-full antialiased scroll-smooth ${manrope.variable}`}
+      className="h-full antialiased scroll-smooth"
     >
+      <head>
+        <link rel="preload" href="/manrope-latin.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
+      </head>
       <body className="min-h-full flex flex-col bg-[#F3F6FB] text-[#41536D] font-sans">
         <QueryProvider>
           <AuthProvider>

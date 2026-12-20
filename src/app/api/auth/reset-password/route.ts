@@ -74,7 +74,7 @@ export async function POST(request: NextRequest) {
     // ACTION 2: RESET USING VERIFICATION CODE
     // ========================================================
     if (action === 'verify_code_and_reset') {
-      const code = (body.code || '').trim();
+      const code = (body.code || '').trim().replace(/[\s-]+/g, '');
       const newPassword = body.newPassword || '';
 
       if (!code) {

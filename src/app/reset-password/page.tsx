@@ -469,9 +469,9 @@ function ResetPasswordContent() {
                         <input
                           type="text"
                           required
-                          maxLength={6}
+                          maxLength={7}
                           value={code}
-                          onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+                          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                           placeholder="e.g. 592814"
                           className="w-full px-4 py-2.5 text-[18px] tracking-[0.25em] text-center font-mono font-bold bg-[#F8FAFC] border border-[#E3E9F2] rounded-2xl text-[#0B1F3A] placeholder:text-[#94A3B8] placeholder:tracking-normal focus:outline-none focus:border-[#0A6CFF] transition"
                         />

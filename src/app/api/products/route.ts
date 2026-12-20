@@ -28,9 +28,14 @@ export async function GET(req: NextRequest) {
 
     const showAll = searchParams.get('all') === 'true' || searchParams.get('admin') === 'true';
 
+    let canViewNonPublic = false;
     if (showAll) {
       const adminAuth = await requireAdmin('listings.view');
       if (adminAuth.errorResponse) return adminAuth.errorResponse;
+      canViewNonPublic = true;
+    } else if (companyId && statusFilter !== 'active') {
+      const auth = await requireUser();
+      canViewNonPublic = !auth.errorResponse && auth.company?.id === companyId;
     }
 
     let resolvedFilterCategoryId: string | null = null;
@@ -67,10 +72,11 @@ function normalizeProductStatus(raw?: string | null): 'active' | 'draft' | 'out_
         next = next.eq('company_id', companyId);
       }
       const normalizedStatusFilter = normalizeProductStatus(statusFilter);
-      if (normalizedStatusFilter) {
-        next = next.eq('status', normalizedStatusFilter);
-      } else if (!productId && !showAll && !companyId) {
+      if (!canViewNonPublic) {
         next = next.eq('status', 'active');
+      }
+      if (normalizedStatusFilter && (canViewNonPublic || normalizedStatusFilter !== 'active')) {
+        next = next.eq('status', normalizedStatusFilter);
       }
       if (resolvedFilterCategoryId) {
         next = next.eq('category_id', resolvedFilterCategoryId);
@@ -126,6 +132,7 @@ function normalizeProductStatus(raw?: string | null): 'active' | 'draft' | 'out_
             { count: 'exact' }
           )
           .order('created_at', { ascending: false })
+          .order('id', { ascending: false })
       );
       const { data, count, error } = await dbQuery.range(from, to);
       if (error) {
@@ -145,6 +152,7 @@ function normalizeProductStatus(raw?: string | null): 'active' | 'draft' | 'out_
               category:categories(id, name, slug)
             `)
             .order('created_at', { ascending: false })
+            .order('id', { ascending: false })
         );
         return pageQ.range(from, to);
       });

@@ -3,6 +3,7 @@
 import type { Product, Company, WtbRequest } from '@/types/database';
 import { createClient } from '@/lib/supabase/client';
 import { getAdminAccounts } from '@/lib/admin/admin-store';
+import type { ChatAttachment } from './attachments';
 
 export interface ChatMessage {
   id: string;
@@ -10,6 +11,7 @@ export interface ChatMessage {
   senderName: string;
   senderRole: 'buyer' | 'seller' | 'admin';
   text: string;
+  attachment?: ChatAttachment;
   timestamp: string;
   isRead?: boolean;
   isBroadcast?: boolean;

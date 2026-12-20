@@ -33,6 +33,10 @@ export async function dispatchKycForAuthenticatedUser(params: {
 
   const { data: company } = await companyQuery.maybeSingle();
 
+  if (company?.approval_status === 'approved' && !(isAdmin && targetCompanyId && targetEmail)) {
+    return { status: 200, success: true, message: 'Company verification is complete.' };
+  }
+
   const effectiveEmail = (
     isAdmin && targetEmail
       ? String(targetEmail).trim().toLowerCase()
@@ -85,6 +89,10 @@ export async function dispatchKycForAuthenticatedUser(params: {
     phone: effectivePhone,
     address: effectiveAddress,
   });
+
+  if (!emailResult.success) {
+    return { status: 200, success: false, error: emailResult.error };
+  }
 
   const currentApprovalStatus = company?.approval_status || 'pending';
 

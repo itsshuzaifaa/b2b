@@ -4,7 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { useAuth } from '@/lib/auth/auth-context';
 import { broadcastMemberOpportunity } from '@/lib/messaging/messaging-store';
 import { WHOLESALE_CATEGORIES } from '@/lib/constants/wholesale-categories';
-import { POPULAR_BRANDS, type ListingItem } from '@/app/dashboard/listings/page';
+import type { ListingItem } from '@/app/dashboard/listings/page';
+import { POPULAR_BRANDS } from '@/lib/constants/brands';
 import {
   X,
   Radio,
@@ -106,8 +107,10 @@ export function BroadcastWtsModal({
 
       // 2. Load from server
       try {
-        const res = await fetch('/api/products');
-        if (res.ok) {
+        const res = company?.id
+          ? await fetch(`/api/products?companyId=${encodeURIComponent(company.id)}&status=active`)
+          : null;
+        if (res?.ok) {
           const data = await res.json();
           if (data.success && Array.isArray(data.products)) {
             data.products.forEach((p: any) => {
@@ -122,13 +125,13 @@ export function BroadcastWtsModal({
                   brand: p.brand || 'Generic',
                   condition: p.condition || 'new',
                   description: p.description || '',
-                  ean: p.ean || '',
+                  ean: p.barcode_or_sku || '',
                   category: p.category_slug || 'Consumer Electronics',
                   unitPrice: Number(p.unit_price || 0),
-                  available: Number(p.stock_quantity || 50),
+                  available: Number(p.quantity_available ?? 0),
                   moq: Number(p.moq || 1),
                   status: 'Active',
-                  images: p.image_urls || [],
+                  images: p.images || [],
                 });
               }
             });
