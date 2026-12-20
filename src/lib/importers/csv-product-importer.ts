@@ -146,14 +146,14 @@ export async function importProductsFromCsv({
     };
   }
 
-  // 2. Verify Membership Tier Permissions (Administrators bypass all tier restrictions; only Gold members can use CSV)
+  // 2. Verify Membership Tier Permissions (Administrators bypass all tier restrictions)
   const tier: MembershipTier = ((company as any).tier || (company as any).membership_tier || 'bronze') as MembershipTier;
-  if (!auth.isAdmin && tier !== 'gold') {
+  if (!auth.isAdmin && tier !== 'gold' && tier !== 'silver') {
     return {
       success: false,
       totalProcessed: 0,
       insertedCount: 0,
-      errors: [{ row: 0, message: 'Bulk CSV uploads are exclusive to Gold members via Admin Concierge.' }],
+      errors: [{ row: 0, message: 'Bulk CSV uploads require a Silver or Gold membership.' }],
     };
   }
 

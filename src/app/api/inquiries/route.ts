@@ -350,8 +350,46 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ success: false, error: 'Failed to fetch inquiries' }, { status: 500 });
     }
 
+    let scopedRows = (rows || []) as unknown as RawInquiryRow[];
+    if (!isAdmin) {
+      // Keep broadcast threads out of the direct-conversation pagination window.
+      // A tier broadcast can have an old row created_at because announcements are
+      // appended to the shared row; without this second query it disappears once
+      // 100 newer direct inquiries push it out of the result set.
+      const { data: broadcastRows, error: broadcastError } = await supabase
+        .from('product_inquiries')
+        .select(`
+          id,
+          product_id,
+          seller_company_id,
+          buyer_name,
+          buyer_email,
+          buyer_phone,
+          buyer_company,
+          requested_quantity,
+          target_price,
+          message,
+          status,
+          created_at,
+          products:products(id, title, unit_price, moq, image_urls, category_id),
+          seller_company:companies!seller_company_id(id, company_name, contact_name, contact_email, phone)
+        `)
+        .ilike('status', 'broadcast%')
+        .order('created_at', { ascending: false })
+        .limit(100);
+
+      if (broadcastError) {
+        console.error('[GET MEMBER BROADCASTS ERROR]', broadcastError);
+        return NextResponse.json({ success: false, error: 'Failed to fetch conversations' }, { status: 500 });
+      }
+
+      const byId = new Map(scopedRows.map((row) => [row.id, row]));
+      for (const row of (broadcastRows || []) as unknown as RawInquiryRow[]) byId.set(row.id, row);
+      scopedRows = Array.from(byId.values());
+    }
+
     // Build scoped company lookup only for companies/emails referenced by the fetched inquiries
-    const inquiryRows = (rows || []) as unknown as RawInquiryRow[];
+    const inquiryRows = scopedRows;
     const referencedEmails = Array.from(
       new Set(inquiryRows.map((r) => r.buyer_email?.toLowerCase().trim()).filter(Boolean))
     );
@@ -388,7 +426,6 @@ export async function GET(req: NextRequest) {
     const sessionEmail = (authCompany?.contact_email || authUser?.email || '').toLowerCase().trim();
     const sessionCompanyId = authCompany?.id;
     const sessionTier = ((authCompany?.tier || (authCompany as any)?.membership_tier || 'bronze') as string).toLowerCase();
-
     // Determine user account registration time to prevent showing past broadcasts
     const companyCreatedAt = authCompany?.created_at;
     const accountCreatedTime = companyCreatedAt ? new Date(companyCreatedAt).getTime() : 0;
@@ -396,14 +433,32 @@ export async function GET(req: NextRequest) {
       conversations = conversations.filter((c) => {
         // 1. Broadcasts - strictly respect member package tiers and account creation date
         if (c.type === 'broadcast') {
-          // Exclude broadcasts that were dispatched BEFORE the user's account was created
+          // Broadcast rows are reused per audience, so only expose messages sent
+          // after this member joined. Checking messages[0] hides newer broadcasts
+          // appended to an older thread and leaks historical announcements if the
+          // whole thread is shown based only on its latest timestamp.
           if (accountCreatedTime > 0) {
-            const bcastTime = c.messages?.[0]?.timestamp
-              ? new Date(c.messages[0].timestamp).getTime()
-              : 0;
-            if (bcastTime && bcastTime < (accountCreatedTime - 60000)) {
+            const cutoff = accountCreatedTime - 60000;
+            const visibleMessages = (c.messages || []).filter((message) => {
+              const timestamp = Date.parse(message.timestamp || '');
+              return Number.isFinite(timestamp) && timestamp >= cutoff;
+            });
+            if (visibleMessages.length === 0) {
               return false;
             }
+            c.messages = visibleMessages;
+            const lastVisibleMessage = visibleMessages[visibleMessages.length - 1];
+            c.lastMessageText = lastVisibleMessage.text || 'No message content';
+            const diffMin = Math.round((Date.now() - Date.parse(lastVisibleMessage.timestamp)) / 60000);
+            c.lastMessageTime = diffMin < 1
+              ? 'Just now'
+              : diffMin < 60
+                ? `${diffMin}m ago`
+                : diffMin < 1440
+                  ? `${Math.round(diffMin / 60)}h ago`
+                  : `${Math.round(diffMin / 1440)}d ago`;
+            c.unreadBySeller = !lastVisibleMessage.isRead && lastVisibleMessage.senderRole === 'admin';
+            c.unreadByBuyer = !lastVisibleMessage.isRead && lastVisibleMessage.senderRole === 'admin';
           }
 
           const aud = c.targetAudience;
