@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { fetchAllRows } from '@/lib/supabase/paginate';
-import { requireApprovedUser } from '@/lib/auth/guards';
+import { quotePostgrestValue } from '@/lib/supabase/filter-utils';
+import { createMatchCandidateIndex } from '@/lib/matching/candidate-index';
+import { requireApprovedUser, requireApprovedReadUser } from '@/lib/auth/guards';
 import { enforceRateLimit } from '@/lib/rate-limit';
 import {
   areItemsMatching,
@@ -22,7 +24,7 @@ import {
  * 4. Admins can view all matches platform-wide.
  */
 export async function GET(req: NextRequest) {
-  const auth = await requireApprovedUser();
+  const auth = await requireApprovedReadUser();
   if (auth.errorResponse) return auth.errorResponse;
 
   try {
@@ -37,25 +39,60 @@ export async function GET(req: NextRequest) {
     const filterType = searchParams.get('type'); // 'exact_barcode' | 'title_keyword' | null
     const filterPair = searchParams.get('pair'); // pairKey filter
 
-    const [products, wtbs, unlockRows] = await Promise.all([
-      fetchAllRows<any>((from, to) =>
+    const loadProducts = (companyIds?: string[]) => fetchAllRows<any>((from, to) => {
+      let query =
         admin.from('products')
           .select('id, company_id, title, barcode_or_sku, unit_price, quantity_available, created_at, company:companies(company_name, contact_email, phone)')
-          .eq('status', 'active')
-          .order('id')
-          .range(from, to), 1000, 4
-      ).catch(() => []),
-      fetchAllRows<any>((from, to) =>
-        admin.from('wtb_requests').select('*').eq('status', 'open').order('id').range(from, to), 1000, 4
-      ).catch(() => []),
+          .eq('status', 'active');
+      if (companyIds) query = query.in('company_id', companyIds);
+      return query.order('id').range(from, to);
+    }, 1000, 2);
+    const loadWtbs = (ownOnly = false) => fetchAllRows<any>((from, to) => {
+      let query = admin.from('wtb_requests')
+        .select('id, buyer_user_id, buyer_name, buyer_email, buyer_phone, buyer_company, product_name, barcode_or_sku, target_price, target_quantity, created_at')
+        .eq('status', 'open');
+      if (ownOnly) {
+        const filters = [`buyer_user_id.eq.${auth.user.id}`];
+        if (callerEmail) filters.push(`buyer_email.ilike.${quotePostgrestValue(callerEmail)}`);
+        query = query.or(filters.join(','));
+      }
+      return query.order('id').range(from, to);
+    }, 1000, 2);
+
+    const unlockPromise =
       !auth.isAdmin && callerCompanyId
         ? (admin.from('contact_unlocks') as any)
             .select('target_id')
             .eq('company_id', callerCompanyId)
             .then((res: any) => (res?.error ? [] : res?.data || []))
             .catch(() => [])
-        : Promise.resolve([]),
-    ]);
+        : Promise.resolve([]);
+
+    let products: any[];
+    let wtbs: any[];
+    if (auth.isAdmin) {
+      [products, wtbs] = await Promise.all([loadProducts(), loadWtbs()]);
+    } else {
+      // Find the caller's inventory first. Only load the opposite marketplace
+      // side when there is something belonging to the caller to match.
+      const companyIds = new Set<string>(callerCompanyId ? [callerCompanyId] : []);
+      if (callerEmail) {
+        const { data, error } = await admin.from('companies').select('id, contact_email').ilike('contact_email', callerEmail);
+        if (error) throw error;
+        for (const row of data || []) {
+          if (row.contact_email?.toLowerCase().trim() === callerEmail) companyIds.add(row.id);
+        }
+      }
+      const [ownProducts, ownWtbs] = await Promise.all([
+        companyIds.size ? loadProducts([...companyIds]) : Promise.resolve([]),
+        loadWtbs(true),
+      ]);
+      [products, wtbs] = await Promise.all([
+        ownWtbs.length ? loadProducts() : Promise.resolve(ownProducts),
+        ownProducts.length ? loadWtbs() : Promise.resolve(ownWtbs),
+      ]);
+    }
+    const unlockRows = await unlockPromise;
 
     const unlockedTargetIds = new Set<string>(
       Array.isArray(unlockRows) ? unlockRows.map((r: any) => String(r.target_id)) : []
@@ -214,28 +251,12 @@ export async function GET(req: NextRequest) {
       }
     };
 
-    if (auth.isAdmin) {
-      for (const prod of products) {
-        for (const wtb of wtbs) {
-          evalPair(prod, wtb);
-        }
-      }
-    } else {
-      // Pre-filter caller-relevant sets to avoid evaluating unrelated counterparties
-      const callerProds = products.filter(isProdCaller);
-      const otherProds = products.filter((p) => !isProdCaller(p));
-      const callerWtbs = wtbs.filter(isWtbCaller);
-      const otherWtbs = wtbs.filter((w) => !isWtbCaller(w));
-
-      for (const prod of callerProds) {
-        for (const wtb of otherWtbs) {
-          evalPair(prod, wtb);
-        }
-      }
-      for (const prod of otherProds) {
-        for (const wtb of callerWtbs) {
-          evalPair(prod, wtb);
-        }
+    const candidatesFor = createMatchCandidateIndex(wtbs);
+    for (const prod of products) {
+      const ownProduct = isProdCaller(prod);
+      for (const wtb of candidatesFor(prod)) {
+        if (!auth.isAdmin && ownProduct === isWtbCaller(wtb)) continue;
+        evalPair(prod, wtb);
       }
     }
 

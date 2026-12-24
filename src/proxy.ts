@@ -29,6 +29,14 @@ export async function proxy(request: NextRequest) {
   }
 
   const supabase = createServerClient(supabaseUrl, supabaseAnonKey, {
+    global: {
+      fetch: (input, init) => fetch(input, {
+        ...init,
+        signal: init?.signal
+          ? AbortSignal.any([init.signal, AbortSignal.timeout(8000)])
+          : AbortSignal.timeout(8000),
+      }),
+    },
     cookies: {
       getAll() {
         return request.cookies.getAll();
@@ -47,10 +55,24 @@ export async function proxy(request: NextRequest) {
     },
   });
 
-  // Always refresh session via getUser() (never getSession())
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  // Verify the JWT and refresh cookies when needed. Supabase verifies symmetric
+  // keys through Auth and can verify asymmetric keys using its cached JWKS.
+  let claims: { sub?: string } | undefined;
+  try {
+    const result = await supabase.auth.getClaims();
+    if (result.error && (result.error.status === 0 || (result.error.status ?? 0) >= 500)) {
+      return new NextResponse('Authentication is temporarily unavailable. Please try again.', {
+        status: 503,
+        headers: { 'Retry-After': '10', 'Cache-Control': 'no-store' },
+      });
+    }
+    claims = result.data?.claims;
+  } catch {
+    return new NextResponse('Authentication is temporarily unavailable. Please try again.', {
+      status: 503,
+      headers: { 'Retry-After': '10', 'Cache-Control': 'no-store' },
+    });
+  }
 
   const pathname = request.nextUrl.pathname;
 
@@ -65,7 +87,7 @@ export async function proxy(request: NextRequest) {
 
   // Route protection: redirect logged-out visitors away from protected paths
   if (pathname.startsWith('/dashboard') || pathname.startsWith('/site-admin')) {
-    if (!user) {
+    if (!claims?.sub) {
       const loginUrl = new URL('/login', request.url);
       loginUrl.searchParams.set('redirect', pathname);
       return createRedirectWithCookies(loginUrl);
@@ -78,14 +100,5 @@ export async function proxy(request: NextRequest) {
 export default proxy;
 
 export const config = {
-  matcher: [
-    /*
-     * Match all request paths except:
-     * - _next/static (static files)
-     * - _next/image (image optimization files)
-     * - favicon.ico (favicon file)
-     * - static image formats (svg, png, jpg, jpeg, gif, webp)
-     */
-    '/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)',
-  ],
+  matcher: ['/dashboard/:path*', '/site-admin/:path*'],
 };

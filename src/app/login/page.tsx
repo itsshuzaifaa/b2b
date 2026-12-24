@@ -121,6 +121,7 @@ function LoginFormContent() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ identifier: cleanIdentifier, password }),
+          signal: AbortSignal.timeout(15000),
         });
 
         const lookupData = await lookupRes.json();
@@ -163,7 +164,9 @@ function LoginFormContent() {
           return;
         }
 
-        if (error.message.includes('Invalid login credentials')) {
+        if (error.name === 'AuthRetryableFetchError' || errorMsgLower.includes('fetch') || errorMsgLower.includes('timeout')) {
+          setErrorMsg('Sign in is temporarily unavailable. Please try again shortly.');
+        } else if (error.message.includes('Invalid login credentials')) {
           setErrorMsg('Incorrect username/email or password.');
         } else {
           setErrorMsg(error.message);
@@ -186,7 +189,7 @@ function LoginFormContent() {
         return;
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Sign in failed. Please try again.');
+      setErrorMsg('Sign in is temporarily unavailable. Please try again shortly.');
     } finally {
       setLoading(false);
     }

@@ -214,10 +214,11 @@ function SiteAdminMessagesContent() {
     loadData();
     void doSync();
 
-    // Active polling interval (2.5s) to receive seller replies instantly without manual page refresh
+    // Pause background polling while the admin tab is hidden.
     const pollInterval = setInterval(() => {
+      if (document.visibilityState === 'hidden') return;
       void doSync();
-    }, 2500);
+    }, 4500);
 
     const handleUpdate = () => loadData();
     window.addEventListener('b2b_inquiry_update', handleUpdate);

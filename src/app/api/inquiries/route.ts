@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { requireAdmin, requireApprovedUser } from '@/lib/auth/guards';
+import { requireAdmin, requireApprovedUser, requireApprovedReadUser } from '@/lib/auth/guards';
 import { isValidUuid, quotePostgrestValue } from '@/lib/supabase/filter-utils';
 import type { ChatMessage, InquiryConversation } from '@/lib/messaging/messaging-store';
 import { sendNewInAppMessageEmail } from '@/lib/email/dispatcher';
@@ -301,7 +301,7 @@ export async function GET(req: NextRequest) {
       if (auth.errorResponse) return auth.errorResponse;
       isAdmin = true;
     } else {
-      const auth = await requireApprovedUser();
+      const auth = await requireApprovedReadUser();
       if (auth.errorResponse) return auth.errorResponse;
       authUser = auth.user;
       authCompany = auth.company;
@@ -335,11 +335,11 @@ export async function GET(req: NextRequest) {
       const sessionCompanyId = isValidUuid(authCompany?.id) ? authCompany.id : null;
 
       if (sessionCompanyId && sessionEmail) {
-        inqQuery = inqQuery.or(`seller_company_id.eq.${sessionCompanyId},buyer_email.ilike.${quotePostgrestValue(sessionEmail)},status.ilike.broadcast%`);
+        inqQuery = inqQuery.or(`seller_company_id.eq.${sessionCompanyId},buyer_email.ilike.${quotePostgrestValue(sessionEmail)}`);
       } else if (sessionCompanyId) {
-        inqQuery = inqQuery.or(`seller_company_id.eq.${sessionCompanyId},status.ilike.broadcast%`);
+        inqQuery = inqQuery.eq('seller_company_id', sessionCompanyId);
       } else if (sessionEmail) {
-        inqQuery = inqQuery.or(`buyer_email.ilike.${quotePostgrestValue(sessionEmail)},status.ilike.broadcast%`);
+        inqQuery = inqQuery.ilike('buyer_email', sessionEmail);
       }
     }
 

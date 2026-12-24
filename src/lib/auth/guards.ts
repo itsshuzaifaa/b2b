@@ -37,6 +37,49 @@ export interface AuthFailureResult {
 
 export type AuthResult = AuthSuccessResult | AuthFailureResult;
 
+/** Verify a signed token for read-only member endpoints. Admin access still
+ * goes through the full current-user check, and approval is read from the DB. */
+export async function requireApprovedReadUser(): Promise<AuthResult> {
+  const failure = (status: 401 | 503): AuthFailureResult => ({
+    user: null, company: null, isAdmin: false,
+    errorResponse: NextResponse.json(
+      { error: status === 503 ? 'Authentication temporarily unavailable.' : 'Authentication required.' },
+      { status }
+    ),
+  });
+  try {
+    const client = await createClient();
+    const { data, error } = await client.auth.getClaims();
+    if (error) return failure(error.status === 0 || (error.status ?? 0) >= 500 ? 503 : 401);
+    const claims = data?.claims;
+    if (!claims?.sub) return failure(401);
+    const user = {
+      id: claims.sub,
+      email: typeof claims.email === 'string' ? claims.email : undefined,
+      app_metadata: claims.app_metadata || {},
+      user_metadata: claims.user_metadata || {},
+      aud: 'authenticated',
+      created_at: '',
+    } as User;
+    if (await isUserAdmin(user)) return requireApprovedUser();
+    const { data: company, error: companyError } = await createAdminClient()
+      .from('companies').select('*').eq('user_id', user.id).maybeSingle();
+    if (companyError) return failure(503);
+    if (!company || company.approval_status !== 'approved') {
+      return {
+        user, company: (company as Company | null), isAdmin: false,
+        errorResponse: NextResponse.json(
+          { error: 'An approved company account is required.', code: 'ACCOUNT_NOT_APPROVED' },
+          { status: 403 }
+        ),
+      };
+    }
+    return { user, company: company as Company, isAdmin: false, errorResponse: null };
+  } catch {
+    return failure(503);
+  }
+}
+
 /**
  * Checks whether a user possesses verified administrative privileges.
  * 
@@ -167,13 +210,16 @@ export async function requireApprovedUser(): Promise<AuthResult> {
   }
 
   // Look up caller's company strictly by user_id from database
-  const admin = createAdminClient();
-  const { data: dbCompany, error: compErr } = await admin
-    .from('companies')
-    .select('*')
-    .eq('user_id', auth.user.id)
-    .limit(1)
-    .maybeSingle();
+  // requireUser already loaded the authoritative company row for this user.
+  // Retry only when that lookup did not return a row.
+  const { data: dbCompany, error: compErr } = auth.company
+    ? { data: auth.company, error: null }
+    : await createAdminClient()
+        .from('companies')
+        .select('*')
+        .eq('user_id', auth.user.id)
+        .limit(1)
+        .maybeSingle();
 
   if (compErr || !dbCompany) {
     return {

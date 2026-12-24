@@ -20,6 +20,19 @@ export async function createClient() {
   }
 
   return createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
+    global: {
+      fetch: (input, init) => {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (/\/auth\/v1\/(user|token|\.well-known\/jwks\.json)(?:\?|$)/.test(url)) {
+          const timeout = AbortSignal.timeout(8000);
+          return fetch(input, {
+            ...init,
+            signal: init?.signal ? AbortSignal.any([init.signal, timeout]) : timeout,
+          });
+        }
+        return fetch(input, init);
+      },
+    },
     cookies: {
       getAll() {
         return cookieStore.getAll();

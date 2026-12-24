@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { fetchAllRows, listAllAuthUsers } from '@/lib/supabase/paginate';
+import { getListingCountTotals } from '@/lib/listings/count-totals';
 import { requireAdmin } from '@/lib/auth/guards';
 import { adminHasPermission } from '@/lib/admin/staff-store';
 import type { AdminPermission } from '@/lib/admin/permissions';
@@ -39,16 +39,13 @@ export async function GET() {
     const companies = [...companiesRes.data];
     const authUsers: any[] = [];
 
-    // 2. Fetch products & WTB requests in parallel (paginated past 1,000-row cap)
-    let productsData: any[] = [];
-    let wtbsData: any[] = [];
+    // 2. Count listings in the database, returning only one row per owner.
+    let wtsCounts: Record<string, number> = {};
+    let wtbCounts: Record<string, number> = {};
     try {
-      const [pRows, wRows] = await Promise.all([
-        fetchAllRows<any>((from, to) => admin.from('products').select('company_id').range(from, to)),
-        fetchAllRows<any>((from, to) => admin.from('wtb_requests').select('buyer_user_id, buyer_email').range(from, to)),
-      ]);
-      productsData = pRows;
-      wtbsData = wRows;
+      const counts = await getListingCountTotals();
+      wtsCounts = counts.wts;
+      wtbCounts = counts.wtb;
     } catch (countErr) {
       console.warn('[ACCOUNTS LISTINGS COUNT NOTICE]', countErr);
     }
@@ -115,28 +112,6 @@ export async function GET() {
     }
 
     // 3. Count listings (WTS from products, WTB from wtb_requests)
-    const wtsCounts: Record<string, number> = {};
-    const wtbCounts: Record<string, number> = {};
-    if (Array.isArray(productsData)) {
-      for (const p of productsData) {
-        if (p.company_id) {
-          wtsCounts[p.company_id] = (wtsCounts[p.company_id] || 0) + 1;
-        }
-      }
-    }
-
-    if (Array.isArray(wtbsData)) {
-      for (const w of wtbsData) {
-        if (w.buyer_user_id) {
-          wtbCounts[w.buyer_user_id] = (wtbCounts[w.buyer_user_id] || 0) + 1;
-        }
-        if (w.buyer_email) {
-          const clean = w.buyer_email.toLowerCase().trim();
-          wtbCounts[clean] = (wtbCounts[clean] || 0) + 1;
-        }
-      }
-    }
-
     // 4. Map into uniform AdminClientAccount items (excluding admin accounts)
     const accounts = companies
       .filter((c) => {

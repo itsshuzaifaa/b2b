@@ -232,6 +232,11 @@ export function saveStoredConversations(
 
 export const saveConversations = saveStoredConversations;
 
+type SyncIdentity = [role?: string, companyId?: string, email?: string, tier?: string, companyCreatedAt?: string];
+const pendingConversationSyncs = new Map<string, Promise<InquiryConversation[]>>();
+const syncRetryAfter = new Map<string, number>();
+let lastSyncIdentity: SyncIdentity | undefined;
+
 // Sync conversations with Supabase backend
 export async function syncWithSupabase(
   role?: string,
@@ -241,6 +246,26 @@ export async function syncWithSupabase(
   companyCreatedAt?: string
 ): Promise<InquiryConversation[]> {
   if (typeof window === 'undefined') return [];
+  if (role || companyId) lastSyncIdentity = [role, companyId, email, tier, companyCreatedAt];
+  const identity = role || companyId ? [role, companyId, email, tier, companyCreatedAt] as SyncIdentity : lastSyncIdentity;
+  if (!identity) return getStoredConversations();
+  const key = JSON.stringify(identity);
+  const pending = pendingConversationSyncs.get(key);
+  if (pending) return pending;
+  if ((syncRetryAfter.get(key) || 0) > Date.now()) return getStoredConversations();
+  const request = syncConversationsOnce(key, ...identity).finally(() => pendingConversationSyncs.delete(key));
+  pendingConversationSyncs.set(key, request);
+  return request;
+}
+
+async function syncConversationsOnce(
+  key: string,
+  role?: string,
+  companyId?: string,
+  email?: string,
+  tier?: string,
+  companyCreatedAt?: string
+): Promise<InquiryConversation[]> {
   try {
     const params = new URLSearchParams();
     if (role) params.set('role', role);
@@ -250,8 +275,10 @@ export async function syncWithSupabase(
     if (companyCreatedAt) params.set('companyCreatedAt', companyCreatedAt);
 
     const url = `/api/inquiries${params.toString() ? `?${params.toString()}` : ''}`;
-    const res = await fetch(url);
+    const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout(12000) });
+    if (res.status === 429 || res.status >= 500) syncRetryAfter.set(key, Date.now() + 30000);
     if (res.ok) {
+      syncRetryAfter.delete(key);
       const data = await res.json();
       if (data.success && Array.isArray(data.conversations)) {
         const local = getStoredConversations();
@@ -313,7 +340,8 @@ export async function syncWithSupabase(
       }
     }
   } catch {
-    // Network or offline fallback
+    // Avoid overlapping retries while the service is unavailable.
+    syncRetryAfter.set(key, Date.now() + 30000);
   }
   return getStoredConversations();
 }

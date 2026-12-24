@@ -212,6 +212,7 @@ export function LiveMessageNotifier() {
   // Periodic background sync (every 6 seconds) to guarantee real-time updates across browsers/tabs
   useEffect(() => {
     const runSync = () => {
+      if (document.visibilityState === 'hidden') return;
       if (company) {
         void syncWithSupabase(
           role || undefined,

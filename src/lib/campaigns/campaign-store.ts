@@ -1,5 +1,6 @@
 import 'server-only';
 import { createAdminClient } from '@/lib/supabase/server';
+import { getListingCountTotals } from '@/lib/listings/count-totals';
 
 export interface CampaignLead {
   id: string;
@@ -46,36 +47,18 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
     const supabase = createAdminClient();
     const [
       { data: companies, error },
-      { data: products },
-      { data: wtbRequests },
+      counts,
     ] = await Promise.all([
       supabase
         .from('companies')
         .select('id, company_name, contact_name, contact_email, phone, role, tier, created_at')
         .order('created_at', { ascending: false }),
-      supabase.from('products').select('company_id'),
-      supabase.from('wtb_requests').select('buyer_user_id, buyer_email'),
+      getListingCountTotals(),
     ]);
 
     if (error || !companies) {
       return CAMPAIGN_LEADS_FALLBACK;
     }
-
-    const listingsByCompany = new Map<string, number>();
-    const listingsByEmail = new Map<string, number>();
-
-    (products || []).forEach((p: { company_id?: string | null }) => {
-      if (p.company_id) {
-        listingsByCompany.set(p.company_id, (listingsByCompany.get(p.company_id) || 0) + 1);
-      }
-    });
-
-    (wtbRequests || []).forEach((w: { buyer_user_id?: string | null; buyer_email?: string | null }) => {
-      if (w.buyer_email) {
-        const em = w.buyer_email.toLowerCase().trim();
-        listingsByEmail.set(em, (listingsByEmail.get(em) || 0) + 1);
-      }
-    });
 
     const leadsMap = new Map<string, CampaignLead>();
 
@@ -91,8 +74,7 @@ export async function getCampaignLeadsFromDatabase(): Promise<CampaignLead[]> {
 
       const formattedPhone = formatWhatsAppNumber(comp.phone);
       const count =
-        (comp.id ? listingsByCompany.get(comp.id) || 0 : 0) +
-        (listingsByEmail.get(email) || 0);
+        (comp.id ? counts.wts[comp.id] || 0 : 0) + (counts.wtb[email] || 0);
 
       const existing = leadsMap.get(email);
       leadsMap.set(email, {
