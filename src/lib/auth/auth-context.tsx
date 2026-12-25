@@ -40,6 +40,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [company, setCompany] = useState<Company | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [demoRole, setDemoRole] = useState<DemoRoleType>('guest');
+  const sessionGeneration = useRef(0);
+  const sessionUser = useRef<string | null>(null);
   const inFlightLoadSessionRef = useRef<Promise<void> | null>(null);
   const lastPresencePingRef = useRef<number>(0);
 
@@ -148,21 +150,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       return inFlightLoadSessionRef.current;
     }
 
+    const generation = sessionGeneration.current;
     const runPromise = (async () => {
-      const safetyTimer = setTimeout(() => {
-        setIsLoading(false);
-      }, 3500);
+
 
       try {
         // 1. Primary: fetch user session & company from secure server endpoint
         // companies.approval_status in database is the single authoritative source of truth.
         const res = await fetch('/api/auth/me', {
+          signal: AbortSignal.timeout(12000),
           cache: 'no-store',
           headers: { 'Cache-Control': 'no-cache, no-store, must-revalidate' },
         });
         if (res.ok) {
           const data = await res.json();
+          if (generation !== sessionGeneration.current) return;
           if (data.authenticated && data.company) {
+            sessionUser.current = data.company.user_id;
             if (typeof window !== 'undefined') {
               localStorage.removeItem('b2b_demo_role');
             }
@@ -177,66 +181,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // 2. Direct Supabase Client check as fallback
-        const supabase = createClient();
-        const { data: { user } } = await supabase.auth.getUser();
-
-      if (user) {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem('b2b_demo_role');
-        }
-        const meta = user.user_metadata || {};
-        const appMeta = user.app_metadata || {};
-        // SECURITY: Admin role is strictly derived from server app_metadata, never user_metadata.
-        const isAppAdmin = appMeta.role === 'admin' || appMeta.is_admin === true;
-        const metaRole = (isAppAdmin ? 'admin' : (meta.role === 'buyer' ? 'buyer' : 'seller')) as UserRole;
-        // User metadata is NOT used to make approval decision: defaults to pending until /api/auth/me verifies
-        const effectiveStatus: ApprovalStatus = metaRole === 'admin' ? 'approved' : 'pending';
-        const effectiveTier = resolveEffectiveTier(user.id, user.email, meta.membership_tier || meta.tier);
-
-        const normalized: Company = {
-          id: user.id,
-          user_id: user.id,
-          name: meta.company_name || meta.contact_name || user.email?.split('@')[0] || 'Member Account',
-          company_name: meta.company_name || meta.contact_name || user.email?.split('@')[0] || 'Member Account',
-          company_number: meta.regNumber || null,
-          vat_number: meta.vatNumber || null,
-          address: meta.address || null,
-          contact_name: meta.contact_name || `${meta.first_name || ''} ${meta.last_name || ''}`.trim() || '',
-          email: user.email || '',
-          phone: meta.phone || null,
-          role: metaRole,
-          tier: effectiveTier,
-          membership_tier: effectiveTier,
-          approval_status: effectiveStatus,
-          categories: meta.selectedNiches || [],
-          created_at: user.created_at || new Date().toISOString(),
-        };
-        setCompany(normalized);
-        if (typeof window !== 'undefined') {
-          localStorage.setItem('b2b_cached_company', JSON.stringify(normalized));
-        }
-        setDemoRole(metaRole as DemoRoleType);
-        setIsLoading(false);
-        return;
-      }
-
-      // 3. User is not logged in: guest state (no mock company forced)
-      setCompany(null);
-      if (typeof window !== 'undefined') {
+        if (!res.ok) return;
+        // A successful anonymous response clears the previous account.
+        setCompany(null);
         localStorage.removeItem('b2b_cached_company');
-      }
-      setDemoRole('guest');
-    } catch {
-      setCompany(null);
-      if (typeof window !== 'undefined') {
-        localStorage.removeItem('b2b_cached_company');
-      }
-      setDemoRole('guest');
+        setDemoRole('guest');
+      } catch {
+        // Preserve the last server-confirmed profile during transient network failures.
       } finally {
-        clearTimeout(safetyTimer);
-        setIsLoading(false);
-        inFlightLoadSessionRef.current = null;
+        if (generation === sessionGeneration.current) {
+          setIsLoading(false);
+          inFlightLoadSessionRef.current = null;
+        }
       }
     })();
 
@@ -249,39 +205,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     if (typeof window !== 'undefined') {
       localStorage.removeItem('b2b_demo_role');
     }
-    const meta = user.user_metadata || {};
-    const appMeta = user.app_metadata || {};
-    // SECURITY: Admin role is strictly derived from server app_metadata, never user_metadata.
-    const isAppAdmin = appMeta.role === 'admin' || appMeta.is_admin === true;
-    const metaRole = (isAppAdmin ? 'admin' : (meta.role === 'buyer' ? 'buyer' : 'seller')) as UserRole;
-    // User metadata is NOT used to make approval decision: defaults to pending until /api/auth/me verifies
-    const effectiveStatus: ApprovalStatus = metaRole === 'admin' ? 'approved' : 'pending';
-    const effectiveTier = resolveEffectiveTier(user.id, user.email, meta.membership_tier || meta.tier);
-
-    const normalized: Company = {
-      id: user.id,
-      user_id: user.id,
-      name: meta.company_name || meta.contact_name || user.email?.split('@')[0] || 'Member Account',
-      company_name: meta.company_name || meta.contact_name || user.email?.split('@')[0] || 'Member Account',
-      company_number: meta.regNumber || null,
-      vat_number: meta.vatNumber || null,
-      address: meta.address || null,
-      contact_name: meta.contact_name || `${meta.first_name || ''} ${meta.last_name || ''}`.trim() || '',
-      email: user.email || '',
-      phone: meta.phone || null,
-      role: metaRole,
-      tier: effectiveTier,
-      membership_tier: effectiveTier,
-      approval_status: effectiveStatus,
-      categories: meta.selectedNiches || [],
-      created_at: user.created_at || new Date().toISOString(),
-    };
-    setCompany(normalized);
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('b2b_cached_company', JSON.stringify(normalized));
+    if (sessionUser.current !== user.id) {
+      sessionGeneration.current++;
+      sessionUser.current = user.id;
+      inFlightLoadSessionRef.current = null;
+      setCompany(null);
+      setIsLoading(true);
     }
-    setDemoRole(metaRole as DemoRoleType);
-    // Immediately trigger server verification from /api/auth/me
+    // Keep verified account data during token refresh. Only the server can set the tier and approval.
     void loadSession();
   }, [loadSession]);
 
@@ -317,6 +248,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (session?.user && (event === 'SIGNED_IN' || event === 'USER_UPDATED' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')) {
         setAuthenticatedUser(session.user);
       } else if (event === 'SIGNED_OUT') {
+        sessionGeneration.current++;
+        sessionUser.current = null;
+        inFlightLoadSessionRef.current = null;
         setCompany(null);
         if (typeof window !== 'undefined') {
           localStorage.removeItem('b2b_cached_company');

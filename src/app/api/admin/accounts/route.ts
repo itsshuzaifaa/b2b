@@ -80,9 +80,9 @@ export async function GET() {
           contact_email: u.email,
           phone: meta.phone || null,
           role: meta.role || 'seller',
-          approval_status: meta.approval_status || 'approved',
-          tier: meta.membership_tier || 'silver',
-          membership_tier: meta.membership_tier || 'silver',
+          approval_status: 'pending',
+          tier: 'bronze',
+          membership_tier: 'bronze',
           categories: meta.selectedNiches || [],
           created_at: u.created_at || new Date().toISOString(),
           updated_at: new Date().toISOString(),
@@ -137,30 +137,7 @@ export async function GET() {
         const meta = metaUser?.user_metadata || {};
         const isSuspended = c.approval_status === 'rejected' || c.approval_status === 'suspended';
 
-        // Check all sources: company table, auth metadata, and prioritize higher tiers
-        const rawTiers = [
-          c.tier,
-          c.membership_tier,
-          meta.membership_tier,
-          meta.tier,
-        ]
-          .filter(Boolean)
-          .map((t: string) => String(t).toLowerCase());
-
-        const effectiveTier: 'gold' | 'silver' | 'bronze' = rawTiers.includes('gold')
-          ? 'gold'
-          : rawTiers.includes('silver')
-          ? 'silver'
-          : 'bronze';
-
-        // Self-heal: If company table tier does not match effectiveTier, sync it in the background
-        if (c.id && c.tier !== effectiveTier) {
-          admin
-            .from('companies')
-            .update({ tier: effectiveTier, updated_at: new Date().toISOString() })
-            .eq('id', c.id)
-            .then(() => {});
-        }
+        const effectiveTier = c.tier || 'bronze';
 
         const lastActiveTimestamp = c.last_active_at || metaUser?.last_sign_in_at || c.updated_at || c.created_at;
         let lastActiveLabel = 'Recently';

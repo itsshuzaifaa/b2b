@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reportServiceFailure } from '@/lib/monitoring/report-failure';
 import { createAdminClient } from '@/lib/supabase/server';
 import { requireAdmin, requireApprovedUser, requireApprovedReadUser } from '@/lib/auth/guards';
 import { isValidUuid, quotePostgrestValue } from '@/lib/supabase/filter-utils';
@@ -41,6 +42,10 @@ interface RawInquiryRow {
 function parseMessagesFromRow(rawMessage: string, row: RawInquiryRow): ChatMessage[] {
   try {
     const parsed = JSON.parse(rawMessage);
+    if (parsed?.type === 'trade_match') {
+      const title = parsed.wtsTitle || parsed.wtbProductName || 'your listing';
+      rawMessage = `New trade match for ${title}. Open Matching Stock for details.`;
+    }
     if (Array.isArray(parsed) && parsed.length > 0) {
       return parsed.map((m, idx) => ({
         id: m.id || `msg-${idx}`,
@@ -347,6 +352,7 @@ export async function GET(req: NextRequest) {
 
     if (error) {
       console.error('[GET INQUIRIES ERROR]', error);
+      reportServiceFailure('messaging.read');
       return NextResponse.json({ success: false, error: 'Failed to fetch inquiries' }, { status: 500 });
     }
 
@@ -380,6 +386,7 @@ export async function GET(req: NextRequest) {
 
       if (broadcastError) {
         console.error('[GET MEMBER BROADCASTS ERROR]', broadcastError);
+        reportServiceFailure('messaging.broadcasts');
         return NextResponse.json({ success: false, error: 'Failed to fetch conversations' }, { status: 500 });
       }
 
@@ -463,12 +470,12 @@ export async function GET(req: NextRequest) {
 
           const aud = c.targetAudience;
           if (!aud || aud === 'all') return true;
-          if (aud === 'seller' && role === 'seller') return true;
-          if (aud === 'buyer' && role === 'buyer') return true;
+          if (aud === 'seller' && authCompany?.role === 'seller') return true;
+          if (aud === 'buyer' && authCompany?.role === 'buyer') return true;
           if ((aud === 'free' || aud === 'bronze') && (sessionTier === 'free' || sessionTier === 'bronze')) return true;
           if (aud === 'silver' && sessionTier === 'silver') return true;
           if (aud === 'gold' && sessionTier === 'gold') return true;
-          return aud === 'free' || aud === 'silver' || aud === 'gold';
+          return false;
         }
 
         // 2. Admin desk threads (e.g. personal direct messages or support from Jeff)
@@ -504,6 +511,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err) {
     console.error('[GET INQUIRIES EXCEPTION]', err);
+    reportServiceFailure('messaging.read');
     return NextResponse.json(
       { success: false, error: 'Failed to fetch inquiries' },
       { status: 500 }
@@ -1239,6 +1247,7 @@ export async function POST(req: NextRequest) {
           .upload(storagePath, await file.arrayBuffer(), { contentType: 'application/octet-stream', upsert: false });
         if (error) {
           console.error('[CHAT ATTACHMENT UPLOAD ERROR]', error.message);
+          reportServiceFailure('messaging.attachment');
           return NextResponse.json({ error: 'Could not upload the file. Please try again.' }, { status: 502 });
         }
         newChatMessage.attachment = { id, name };
@@ -1441,8 +1450,7 @@ export async function POST(req: NextRequest) {
           .from('companies')
           .select('id, company_name, contact_name, contact_email, role, tier')
           .neq('role', 'admin')
-          .neq('approval_status', 'suspended')
-          .neq('approval_status', 'rejected');
+          .eq('approval_status', 'approved');
 
         if (audience === 'free') {
           compQuery = compQuery.or('tier.eq.bronze,tier.is.null');
@@ -1467,40 +1475,6 @@ export async function POST(req: NextRequest) {
               name: c.contact_name || c.company_name || 'Valued Member',
             });
           }
-        }
-
-        // Also check auth users
-        try {
-          const timeoutPromise = new Promise<{ data: { users: any[] } | null }>((resolve) =>
-            setTimeout(() => resolve({ data: null }), 1500)
-          );
-          const listPromise = supabase.auth.admin.listUsers({ page: 1, perPage: 100 });
-          const raceResult = await Promise.race([listPromise, timeoutPromise]);
-          const usersData = (raceResult as any)?.data?.users || [];
-          for (const u of usersData) {
-            const uEmail = (u.email || '').toLowerCase().trim();
-            if (!uEmail || !uEmail.includes('@') || uEmail === 'admin@b2blink.eu') continue;
-            const meta = u.user_metadata || {};
-            const userTier = (meta.membership_tier || meta.tier || 'bronze').toLowerCase();
-            const userRole = (meta.role || 'seller').toLowerCase();
-
-            let matches = false;
-            if (audience === 'all') matches = true;
-            else if (audience === 'free' && (userTier === 'bronze' || userTier === 'free')) matches = true;
-            else if (audience === 'silver' && userTier === 'silver') matches = true;
-            else if (audience === 'gold' && userTier === 'gold') matches = true;
-            else if (audience === 'seller' && userRole === 'seller') matches = true;
-            else if (audience === 'buyer' && userRole === 'buyer') matches = true;
-
-            if (matches && !recipients.has(uEmail)) {
-              recipients.set(uEmail, {
-                email: uEmail,
-                name: meta.contact_name || meta.company_name || 'Valued Member',
-              });
-            }
-          }
-        } catch (authErr) {
-          console.warn('[BROADCAST AUTH USERS LIST WARNING]', authErr);
         }
 
         const broadcastSubject = targetTitle ? `[B2B LINK] ${targetTitle}` : 'Official Announcement from B2B LINK Platform Desk';
@@ -2066,6 +2040,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: false, error: 'Unknown action' }, { status: 400 });
   } catch (err) {
     console.error('[POST INQUIRIES EXCEPTION]', err);
+    reportServiceFailure('messaging.write');
     return NextResponse.json(
       { success: false, error: 'Server error processing inquiry' },
       { status: 500 }

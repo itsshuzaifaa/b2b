@@ -6,6 +6,7 @@ import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth, type DemoRoleType } from '@/lib/auth/auth-context';
 import { createClient } from '@/lib/supabase/client';
+import { reportServiceFailure } from '@/lib/monitoring/report-failure';
 import { AlertCircle, ArrowLeft, CheckCircle2, ChevronDown, Mail, Eye, EyeOff, RefreshCw, Clock } from 'lucide-react';
 
 function LoginFormContent() {
@@ -165,6 +166,7 @@ function LoginFormContent() {
         }
 
         if (error.name === 'AuthRetryableFetchError' || errorMsgLower.includes('fetch') || errorMsgLower.includes('timeout')) {
+          reportServiceFailure('auth.signin');
           setErrorMsg('Sign in is temporarily unavailable. Please try again shortly.');
         } else if (error.message.includes('Invalid login credentials')) {
           setErrorMsg('Incorrect username/email or password.');
@@ -189,6 +191,7 @@ function LoginFormContent() {
         return;
       }
     } catch (err) {
+      reportServiceFailure('auth.signin');
       setErrorMsg('Sign in is temporarily unavailable. Please try again shortly.');
     } finally {
       setLoading(false);

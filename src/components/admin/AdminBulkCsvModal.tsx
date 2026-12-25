@@ -162,7 +162,7 @@ export function AdminBulkCsvModal({
   onSuccess,
 }: AdminBulkCsvModalProps) {
   const [selectedAccountId, setSelectedAccountId] = useState<string>('');
-  const [allAccounts, setAllAccounts] = useState<AdminClientAccount[]>(accounts || []);
+  const [loadedAccounts, setAllAccounts] = useState<AdminClientAccount[]>(accounts || []);
 
   useEffect(() => {
     if (isOpen) {
@@ -188,6 +188,8 @@ export function AdminBulkCsvModal({
     }
   }, [isOpen, account, accounts]);
 
+  const allAccounts = useMemo(() => (accounts?.length ? accounts : loadedAccounts)
+    .filter((a) => a.membership_tier === 'gold' && a.approval_status === 'approved'), [accounts, loadedAccounts]);
   const activeAccount: AdminClientAccount = useMemo(() => {
     if (account) return account;
     const found = allAccounts.find((a) => a.id === selectedAccountId);
@@ -469,7 +471,14 @@ export function AdminBulkCsvModal({
     }
   };
 
-  if (!isOpen || !activeAccount) return null;
+  if (!isOpen) return null;
+  if (activeAccount.membership_tier !== 'gold' || (!account && !allAccounts.length)) {
+    return <div className="fixed inset-0 z-50 grid place-items-center bg-black/50">
+      <div className="rounded-xl bg-white p-6 text-navy">Bulk uploads require a Gold account.
+        <button className="ml-4 font-bold" onClick={onClose}>Close</button>
+      </div>
+    </div>;
+  }
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-[#0B1F3A]/60">

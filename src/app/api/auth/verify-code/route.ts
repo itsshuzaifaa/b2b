@@ -39,27 +39,15 @@ export async function POST(request: NextRequest) {
 
     // 2. Locate user and confirm email in Supabase
     const admin = createAdminClient();
-    let confirmedUserId: string | null = validation.userId || null;
-
-    try {
-      if (!confirmedUserId) {
-        // Fallback: resolve user ID directly by email using generateLink without listUsers() pagination limits
-        const { data: linkData } = await admin.auth.admin.generateLink({
-          type: 'magiclink',
-          email: rawEmail,
-        });
-        if (linkData?.user?.id) {
-          confirmedUserId = linkData.user.id;
-        }
-      }
-
-      if (confirmedUserId) {
-        await admin.auth.admin.updateUserById(confirmedUserId, {
-          email_confirm: true,
-        });
-      }
-    } catch (adminErr) {
-      console.warn('[VERIFY CODE ADMIN CONFIRM NOTICE]', adminErr);
+    const confirmedUserId = validation.userId;
+    if (!confirmedUserId) return NextResponse.json({ error: 'Request a new code.' }, { status: 400 });
+    const { data, error } = await admin.auth.admin.getUserById(confirmedUserId);
+    if (error || data.user?.email?.toLowerCase() !== rawEmail) {
+      return NextResponse.json({ error: 'Verification account unavailable.' }, { status: 400 });
+    }
+    const result = await admin.auth.admin.updateUserById(confirmedUserId, { email_confirm: true });
+    if (result.error || !result.data.user?.email_confirmed_at) {
+      return NextResponse.json({ error: 'Email confirmation failed. Request a new code.' }, { status: 503 });
     }
 
     // 3. Consume the code so it cannot be reused

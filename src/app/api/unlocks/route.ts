@@ -117,7 +117,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json().catch(() => null);
-    const targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
+    let targetId = typeof body?.targetId === 'string' ? body.targetId.trim() : '';
     const targetType = (typeof body?.targetType === 'string' ? body.targetType.trim() : 'lead') as UnlockTargetType;
     const wtbId = typeof body?.wtbId === 'string' ? body.wtbId.trim() : '';
     const wtsProductId = typeof body?.wtsProductId === 'string' ? body.wtsProductId.trim() : '';
@@ -153,10 +153,12 @@ export async function POST(req: NextRequest) {
         .maybeSingle();
 
       if (prod) {
+        if (prod.company_id === companyId && !auth.isAdmin) {
+          return NextResponse.json({ success: false, error: 'This listing belongs to your company.' }, { status: 400 });
+        }
         const prodStatus = (prod.status || '').toLowerCase();
         const isAllowed =
           auth.isAdmin ||
-          prod.company_id === companyId ||
           prodStatus === 'active' ||
           prodStatus === 'hot';
 
@@ -337,6 +339,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ success: false, error: 'Forbidden: You are not a party to this match.' }, { status: 403 });
       }
 
+      targetId = isSeller ? wtb.id : prod.id;
       if (isSeller) {
         contact = {
           companyName: wtb.buyer_company || null,
@@ -474,6 +477,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       alreadyUnlocked: Boolean(rpcData.already_unlocked),
+      targetId,
       tier: rpcData.tier,
       used: rpcData.used ?? 0,
       limit: isUnlimited ? null : rpcData.limit,

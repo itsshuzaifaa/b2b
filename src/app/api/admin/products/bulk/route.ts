@@ -12,7 +12,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { companyId, email, companyName, tier, products } = body;
+    const { companyId, email, companyName, products } = body;
 
     if (!companyId && !email && !companyName) {
       return NextResponse.json({ success: false, error: 'Seller company identifier or email is required.' }, { status: 400 });
@@ -44,74 +44,10 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 2. If company still doesn't exist, auto-create it with Gold tier (or specified tier)
-    if (!comp) {
-      const rawTier = String(tier || 'gold').toLowerCase();
-      const targetTier = rawTier === 'gold' ? 'gold' : rawTier === 'silver' ? 'silver' : 'bronze';
-
-      // Resolve user_id: check if companyId is an auth user ID or look up auth user by email
-      let resolvedUserId: string | null = null;
-      if (companyId && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(companyId)) {
-        try {
-          const { data: authUser } = await admin.auth.admin.getUserById(companyId);
-          if (authUser?.user?.id) {
-            resolvedUserId = authUser.user.id;
-          }
-        } catch {}
-      }
-
-      if (!resolvedUserId && email) {
-        try {
-          const { data: linkData } = await admin.auth.admin.generateLink({
-            type: 'magiclink',
-            email: email.trim().toLowerCase(),
-          });
-          if (linkData?.user?.id) {
-            resolvedUserId = linkData.user.id;
-          }
-        } catch {}
-      }
-
-      const { data: createdComp, error: createError } = await admin
-        .from('companies')
-        .insert({
-          user_id: resolvedUserId,
-          company_name: companyName || 'Wholesale Supplier',
-          contact_email: email || null,
-          role: 'seller',
-          approval_status: 'approved',
-          tier: targetTier,
-          updated_at: new Date().toISOString(),
-        })
-        .select('id, user_id, approval_status, company_name, contact_name, phone, tier, contact_email')
-        .maybeSingle();
-
-      if (createError) {
-        console.error('[AUTO CREATE COMPANY ERROR]', createError);
-      }
-      comp = createdComp;
+    if (!comp || comp.tier !== 'gold' || comp.approval_status !== 'approved') {
+      return NextResponse.json({ success: false, error: 'Bulk uploads require an approved Gold account.' }, { status: 403 });
     }
-
-    if (!comp?.id) {
-      return NextResponse.json(
-        { success: false, error: 'Could not resolve or create target seller company.' },
-        { status: 404 }
-      );
-    }
-
     const effectiveCompanyId = comp.id;
-
-    // 3. Ensure company is approved (preserve existing tier; Admin can upload into any account)
-    const updates: Record<string, any> = {};
-
-    if (comp.approval_status !== 'approved') {
-      updates.approval_status = 'approved';
-    }
-
-    if (Object.keys(updates).length > 0) {
-      updates.updated_at = new Date().toISOString();
-      await admin.from('companies').update(updates).eq('id', effectiveCompanyId);
-    }
 
     // 4. Fetch categories to map category slugs or IDs
     const { data: dbCategories } = await admin.from('categories').select('id, slug, name');
@@ -191,22 +127,13 @@ export async function POST(req: NextRequest) {
         };
       });
 
-      // Insert in safe batches of 100 to support unlimited listings without payload limits
-      const CHUNK_SIZE = 100;
-      for (let i = 0; i < preparedRows.length; i += CHUNK_SIZE) {
-        const chunk = preparedRows.slice(i, i + CHUNK_SIZE);
-        const { data: inserted, error: insertError } = await admin
-          .from('products')
-          .upsert(chunk as any, { onConflict: 'company_id,barcode_or_sku' })
-          .select('id');
-
-        if (insertError) {
-          console.error('[ADMIN BULK CSV SELL INSERT ERROR]', insertError.message);
-          return NextResponse.json({ success: false, error: 'Failed to import sell products' }, { status: 500 });
-        }
-
-        insertedSellCount += inserted ? inserted.length : chunk.length;
+      const { count, error } = await admin.from('products')
+        .upsert(preparedRows as any, { onConflict: 'company_id,barcode_or_sku', count: 'exact' });
+      if (error) {
+        console.error('[ADMIN BULK CSV SELL INSERT ERROR]', error.message);
+        return NextResponse.json({ success: false, error: 'Failed to import sell products' }, { status: 500 });
       }
+      insertedSellCount = count ?? preparedRows.length;
 
       // Trigger automatic batch matching with open WTB requests using after() so serverless doesn't kill it
       const matchPayload = preparedRows.map((row) => ({
@@ -269,30 +196,19 @@ export async function POST(req: NextRequest) {
         };
       });
 
-      // Insert in safe batches of 100 to support unlimited WTB listings without payload limits
-      const CHUNK_SIZE = 100;
-      for (let i = 0; i < preparedWtbRows.length; i += CHUNK_SIZE) {
-        const chunk = preparedWtbRows.slice(i, i + CHUNK_SIZE);
-        let insertResult = await admin
-          .from('wtb_requests')
-          .insert(chunk as any)
-          .select('id');
-
-        if (insertResult.error && (insertResult.error.message?.includes('buyer_user_id') || (insertResult.error as any).code === '23503')) {
-          // Fallback without buyer_user_id in case user_id is not present in auth.users
-          const sanitizedRows = chunk.map((r: any) => ({ ...r, buyer_user_id: null }));
-          insertResult = await admin
-            .from('wtb_requests')
-            .insert(sanitizedRows as any)
-            .select('id');
+      // Bound the write time and reuse IDs if the acknowledgement is lost.
+      for (let offset = 0; offset < preparedWtbRows.length; offset += 100) {
+        const rows = preparedWtbRows.slice(offset, offset + 100).map(row => ({ ...row, id: crypto.randomUUID() }));
+        const write = () => admin.from('wtb_requests').upsert(rows as any, { onConflict: 'id', ignoreDuplicates: true });
+        let result = await write();
+        if (result.error && !result.status) result = await write();
+        if (result.error) {
+          return NextResponse.json({
+            success: false, count: insertedBuyCount + insertedSellCount,
+            error: `Import interrupted. Confirmed ${insertedBuyCount} buy requests. Check the catalog before retrying.`,
+          }, { status: 500 });
         }
-
-        if (insertResult.error) {
-          console.error('[ADMIN BULK CSV BUY INSERT ERROR]', insertResult.error.message);
-          return NextResponse.json({ success: false, error: 'Failed to import buy requests' }, { status: 500 });
-        }
-
-        insertedBuyCount += insertResult.data ? insertResult.data.length : chunk.length;
+        insertedBuyCount += rows.length;
       }
 
       // Trigger automatic batch matching with active WTS inventory using after()

@@ -281,13 +281,18 @@ export function TradingBoardDetailModal({ item, isOpen, onClose }: TradingBoardD
           notes: notes || `Direct quotation for ${targetQuantity} units at ${item.currency}${parsedPrice.toFixed(2)}.`,
         });
 
+        if (!res.success || !res.quotationId) {
+          setErrorMsg(res.error || 'Could not confirm the quotation. Please try again.');
+          return;
+        }
+
         // Save to seller's quotes store
         try {
           const quotesKey = company?.id ? `b2b_sent_quotes_${company.id}` : 'b2b_sent_quotes_v2';
           const raw = localStorage.getItem(quotesKey);
           const existing = raw ? JSON.parse(raw) : [];
           const newQuoteRecord = {
-            id: res.quotationId || `sq-${Date.now()}`,
+            id: res.quotationId,
             product: item.description,
             category: item.category,
             buyer: item.companyName,

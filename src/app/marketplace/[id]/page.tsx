@@ -36,7 +36,7 @@ import {
 function ProductDetailContent() {
   const params = useParams();
   const router = useRouter();
-  const { isLoggedIn, company } = useAuth();
+  const { isLoggedIn, company, isLoading } = useAuth();
   const productId = params?.id as string;
 
   const [product, setProduct] = useState<Product | null>(null);
@@ -121,8 +121,9 @@ function ProductDetailContent() {
           (company?.id ? isLeadUnlocked(company.id, product.id) : false)))
   );
 
+  const checkingAccess = isLoading;
   const handleInquire = async () => {
-    if (!product) return;
+    if (!product || checkingAccess || isUnlocking) return;
     if (!isLoggedIn || !company) {
       router.push(`/register?redirect=/marketplace/${productId}`);
       return;
@@ -326,7 +327,7 @@ function ProductDetailContent() {
                 <button
                   type="button"
                   onClick={handleInquire}
-                  disabled={isUnlocking}
+                  disabled={isUnlocking || checkingAccess}
                   className={`w-full min-h-[48px] rounded-full font-bold text-[15px] flex items-center justify-center gap-2 transition-all shadow-sm active:scale-[0.99] disabled:opacity-60 ${
                     isUnlocked
                       ? 'bg-[#0A6CFF] hover:bg-[#0857cf] text-white shadow-[#0A6CFF]/20'
@@ -361,12 +362,12 @@ function ProductDetailContent() {
                 <button
                   type="button"
                   onClick={handleDirectChat}
-                  disabled={isUnlocking}
+                  disabled={isUnlocking || checkingAccess}
                   className="w-full min-h-[46px] rounded-full bg-[#EBF3FF] hover:bg-[#DCEBFF] text-[#0A6CFF] font-bold text-[14px] flex items-center justify-center gap-2 transition-colors border border-[#0A6CFF]/20 disabled:opacity-60"
                 >
                   <MessageSquare className="w-4 h-4" />
                   <span>
-                    {isUnlocking
+                    {checkingAccess ? 'Checking access…' : isUnlocking
                       ? 'Unlocking Contact...'
                       : isUnlocked
                       ? 'Contact & Chat with Seller'

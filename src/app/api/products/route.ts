@@ -53,13 +53,14 @@ export async function GET(req: NextRequest) {
       }
     }
 
-function normalizeProductStatus(raw?: string | null): 'active' | 'draft' | 'out_of_stock' | 'archived' | null {
+function normalizeProductStatus(raw?: string | null): 'active' | 'draft' | 'out_of_stock' | 'archived' | 'suspended' | null {
   const s = (raw || '').toLowerCase().trim();
   if (!s) return null;
   if (s === 'active' || s === 'hot') return 'active';
   if (s === 'draft') return 'draft';
   if (s === 'out_of_stock' || s === 'sold_out') return 'out_of_stock';
-  if (s === 'archived' || s === 'inactive' || s === 'unpublished' || s === 'suspended') return 'archived';
+  if (s === 'suspended') return 'suspended';
+  if (s === 'archived' || s === 'inactive' || s === 'unpublished') return 'archived';
   return null;
 }
 
@@ -338,7 +339,7 @@ export async function POST(req: NextRequest) {
       // 1. Updating existing product -> Verify ownership
       const { data: existingProduct, error: fetchErr } = await admin
         .from('products')
-        .select('id, company_id')
+        .select('id, company_id, status')
         .eq('id', id)
         .maybeSingle();
 
@@ -358,7 +359,18 @@ export async function POST(req: NextRequest) {
         if (modAuth.errorResponse) return modAuth.errorResponse;
       }
 
+      if (existingProduct.status === 'suspended' || status === 'suspended') {
+        return NextResponse.json({ error: 'Suspended listings require administrator review.' }, { status: 403 });
+      }
+      if (!auth.isAdmin && status === 'active' && existingProduct.status !== 'active') {
+        const quota = await checkCombinedListingQuota(admin, {
+          companyId: effectiveCompanyId, userId: auth.user.id,
+          email: auth.company?.contact_email || auth.user.email, tier: auth.company?.tier || 'bronze',
+        });
+        if (!quota.allowed) return NextResponse.json({ success: false, error: quota.errorMessage }, { status: 403 });
+      }
       payload.company_id = existingProduct.company_id;
+      if (!body.images) Reflect.deleteProperty(payload, 'image_urls');
 
       const { data, error } = await admin
         .from('products')
@@ -388,6 +400,7 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({ success: true, product: data });
     } else {
+      if (status === 'suspended') return NextResponse.json({ error: 'Invalid initial status.' }, { status: 400 });
       // 2. Creating new product -> Enforce combined active listing quota for non-admins
       if (!auth.isAdmin) {
         const quota = await checkCombinedListingQuota(admin, {
@@ -437,6 +450,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, product: data });
     }
   } catch (err) {
+    if (err && typeof err === 'object' && 'code' in err && err.code === 'P0001' &&
+        'message' in err && /^Product listing limit reached/i.test(String(err.message))) {
+      return NextResponse.json({
+        success: false, code: 'LISTING_LIMIT_EXCEEDED', error: String(err.message),
+      }, { status: 403 });
+    }
     console.error('[POST PRODUCT EXCEPTION]', err);
     return NextResponse.json(
       { success: false, error: 'Failed to save product' },
@@ -471,6 +490,7 @@ export async function PATCH(req: NextRequest) {
     const { ids, id, status: rawStatus = 'archived' } = body || {};
     const rawStatusLower = String(rawStatus || 'archived').toLowerCase().trim();
     const status =
+      rawStatusLower === 'suspended' ? 'suspended' :
       rawStatusLower === 'active' || rawStatusLower === 'hot'
         ? 'active'
         : rawStatusLower === 'draft'
@@ -495,7 +515,7 @@ export async function PATCH(req: NextRequest) {
     // Verify ownership (non-admin) or listings.moderate permission (admin moderating other companies)
     const { data: targetProducts, error: checkErr } = await admin
       .from('products')
-      .select('id, company_id')
+      .select('id, company_id, status')
       .in('id', targetIds);
 
     if (checkErr) throw checkErr;
@@ -516,11 +536,25 @@ export async function PATCH(req: NextRequest) {
       if (modAuth.errorResponse) return modAuth.errorResponse;
     }
 
+    if (status === 'suspended' || targetProducts?.some(row => row.status === 'suspended')) {
+      const moderator = await requireAdmin('listings.moderate');
+      if (moderator.errorResponse) return moderator.errorResponse;
+    }
     const updatePayload: any = {
       status,
       updated_at: new Date().toISOString(),
     };
     if (status === 'active') {
+      const additions = (targetProducts || []).filter(row => row.status !== 'active').length;
+      if (!auth.isAdmin && additions) {
+        const quota = await checkCombinedListingQuota(admin, {
+          companyId: auth.company!.id, userId: auth.user.id,
+          email: auth.company?.contact_email || auth.user.email, tier: auth.company?.tier || 'bronze',
+        });
+        if (!quota.allowed || quota.combinedCount + additions > quota.limit) {
+          return NextResponse.json({ success: false, error: quota.errorMessage || 'Active listing limit exceeded.' }, { status: 403 });
+        }
+      }
       // Republished: reset active timer
       updatePayload.created_at = new Date().toISOString();
     }
@@ -530,10 +564,10 @@ export async function PATCH(req: NextRequest) {
       updateQuery = updateQuery.eq('company_id', auth.company!.id);
     }
 
-    const { error } = await updateQuery;
+    const { data: changed, error } = await updateQuery.select('id');
     if (error) throw error;
 
-    return NextResponse.json({ success: true, count: targetIds.length });
+    return NextResponse.json({ success: true, count: changed?.length ?? 0 });
   } catch (err) {
     console.error('[PATCH PRODUCTS EXCEPTION]', err);
     return NextResponse.json(

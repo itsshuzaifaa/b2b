@@ -9,6 +9,7 @@ interface InactivatedNotificationPayload {
   email?: string;
   recipientName?: string;
   companyName?: string;
+  listingId?: string;
   listingTitle: string;
   itemCode?: string;
   category?: string;
@@ -48,7 +49,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const body = await req.json();
-    const { items, email, recipientName, companyName, listingTitle, itemCode, category, unitPrice, unpublishedDate } = body || {};
+    const { items, listingId, email, recipientName, companyName, listingTitle, itemCode, category, unitPrice, unpublishedDate } = body || {};
 
     const baseUrl = await getDynamicAppUrl();
     const actionUrl = `${baseUrl}/dashboard/listings?tab=unpublished`;
@@ -57,7 +58,7 @@ export async function POST(req: NextRequest) {
     const notifications: InactivatedNotificationPayload[] = Array.isArray(items)
       ? items
       : listingTitle
-      ? [{ email, recipientName, companyName, listingTitle, itemCode, category, unitPrice, unpublishedDate }]
+      ? [{ listingId, email, recipientName, companyName, listingTitle, itemCode, category, unitPrice, unpublishedDate }]
       : [];
 
     if (!notifications.length) {
@@ -78,12 +79,10 @@ export async function POST(req: NextRequest) {
         const title = notif.listingTitle?.trim();
         if (!title) continue;
 
-        const { data: ownedProduct } = await admin
-          .from('products')
-          .select('id, company_id')
-          .eq('company_id', auth.company.id)
-          .ilike('title', title)
-          .maybeSingle();
+        let lookup = admin.from('products').select('id')
+          .eq('company_id', auth.company.id).eq('status', 'archived');
+        lookup = notif.listingId ? lookup.eq('id', notif.listingId) : lookup.eq('title', title);
+        const { data: ownedProduct } = await lookup.limit(1).maybeSingle();
 
         if (!ownedProduct) {
           return NextResponse.json(

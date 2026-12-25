@@ -244,8 +244,18 @@ const WTB_CACHE_TTL_MS = 60000; // 60 seconds
  * SECURITY MANDATE: Returns public columns ONLY.
  * Never leaks buyer email, buyer phone, or internal account identifiers.
  */
-export async function getPublicWtbRequests(): Promise<WtbRequest[]> {
-  if (cachedPublicWtbs && Date.now() - cachedPublicWtbs.timestamp < WTB_CACHE_TTL_MS) {
+export async function getModerationWtbs() {
+  const auth = await requireAdmin('listings.view');
+  if (auth.errorResponse) return [];
+  const admin = createAdminClient();
+  return fetchAllRows<any>((from, to) => admin.from('wtb_requests')
+    .select('id, product_name, category_id, target_quantity, target_price, barcode_or_sku, notes, status, created_at, buyer_company, buyer_email, buyer_user_id')
+    .eq('status', 'open').order('created_at', { ascending: false })
+    .order('id').range(from, to));
+}
+
+export async function getPublicWtbRequests(refresh = false): Promise<WtbRequest[]> {
+  if (!refresh && cachedPublicWtbs && Date.now() - cachedPublicWtbs.timestamp < WTB_CACHE_TTL_MS) {
     return cachedPublicWtbs.data;
   }
 
@@ -385,6 +395,7 @@ export async function getBuyerWtbRequests(buyerEmail?: string): Promise<WtbReque
         .select('*')
         .ilike('buyer_email', effectiveEmail)
         .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
         .range(from, to)
     );
 

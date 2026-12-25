@@ -250,9 +250,10 @@ export async function unlockLeadOnServer(params: {
         };
       }
 
+      const savedId = String(data.targetId || targetId);
       const nextUnlockedIds = serverState.companyId === companyId && serverState.loaded
-        ? Array.from(new Set([...serverState.unlockedIds, targetId]))
-        : [targetId];
+        ? Array.from(new Set([...serverState.unlockedIds, savedId]))
+        : [savedId];
 
       serverState = {
         companyId,

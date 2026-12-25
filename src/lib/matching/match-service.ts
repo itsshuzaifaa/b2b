@@ -9,6 +9,7 @@ export * from './match-types';
 import {
   type TradeMatch,
   areItemsMatching,
+  normalizeBarcode,
 } from './match-types';
 
 /**
@@ -21,6 +22,21 @@ interface PendingRecipientNotification {
   recipientName: string;
   items: MatchedStockItem[];
   timer: NodeJS.Timeout;
+}
+
+// Different explicit SKUs never match. Keep missing codes eligible for title matching.
+function indexBatch<T extends { barcode_or_sku?: string | null }>(rows: T[]) {
+  const byCode = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = normalizeBarcode(row.barcode_or_sku);
+    const bucket = byCode.get(key) || [];
+    bucket.push(row);
+    byCode.set(key, bucket);
+  }
+  return (raw?: string | null) => {
+    const key = normalizeBarcode(raw);
+    return key ? [...(byCode.get(key) || []), ...(byCode.get('') || [])] : rows;
+  };
 }
 
 const pendingMatchQueue = new Map<string, PendingRecipientNotification>();
@@ -566,12 +582,13 @@ export async function processBatchMatchesForProducts(
     const inquiriesToInsert: any[] = [];
 
     // 3. Evaluate all product x WTB pairs
+    const requestsFor = indexBatch(openWtbs);
     for (const prod of products) {
       const comp = companyMap.get(prod.company_id) || prod.company;
       const sellerName = comp?.name || 'Verified Supplier';
       const sellerEmail = (comp?.email || '').toLowerCase().trim();
 
-      for (const wtb of openWtbs) {
+      for (const wtb of requestsFor(prod.barcode_or_sku)) {
         const isSelf =
           wtb.buyer_user_id === prod.company_id ||
           wtb.buyer_company_id === prod.company_id ||
@@ -772,11 +789,12 @@ export async function processBatchMatchesForWtbs(
     const sellerMatchesMap = new Map<string, { sellerName: string; items: MatchedStockItem[] }>();
     const inquiriesToInsert: any[] = [];
 
+    const productsFor = indexBatch(activeProducts);
     for (const wtb of wtbRequests) {
       const buyerEmail = wtb.buyer_email.toLowerCase().trim();
       const buyerId = wtb.buyer_user_id || wtb.buyer_company_id;
 
-      for (const prod of activeProducts) {
+      for (const prod of productsFor(wtb.barcode_or_sku)) {
         const sellerEmail = (prod.company?.email || prod.company?.contact_email || '').toLowerCase().trim();
         const isSelf = (buyerId && prod.company_id === buyerId) || (sellerEmail && sellerEmail === buyerEmail);
 

@@ -12,11 +12,13 @@ function bigrams(token: string): Set<string> {
 
 /** Find a superset of possible matches before running the full matcher. */
 export function createMatchCandidateIndex<T extends Request>(requests: T[]) {
+  const noBarcode: T[] = [];
   const barcodes = new Map<string, number[]>();
   const tokenRequests = new Map<string, number[]>();
   const gramTokens = new Map<string, Set<string>>();
   requests.forEach((request, index) => {
     const barcode = normalizeBarcode(request.barcode_or_sku);
+    if (!barcode) noBarcode.push(request);
     if (barcode) {
       const indexes = barcodes.get(barcode) || [];
       indexes.push(index);
@@ -38,7 +40,12 @@ export function createMatchCandidateIndex<T extends Request>(requests: T[]) {
   });
 
   return (product: Product): T[] => {
-    const indexes = new Set<number>(barcodes.get(normalizeBarcode(product.barcode_or_sku)) || []);
+    const code = normalizeBarcode(product.barcode_or_sku);
+    if (code) {
+      const exact = (barcodes.get(code) || []).map(index => requests[index]);
+      return exact.concat(noBarcode);
+    }
+    const indexes = new Set<number>();
     for (const token of extractKeywords(`${product.brand || ''} ${product.title || ''}`)) {
       const possibleTokens = new Set<string>();
       for (const gram of bigrams(token)) {

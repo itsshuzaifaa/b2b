@@ -46,7 +46,10 @@ export async function POST(request: NextRequest) {
     const actionLink = rawActionLink
       ? sanitizeActionUrl(rawActionLink, appUrl)
       : `${appUrl}/verify-email?email=${encodeURIComponent(rawEmail)}`;
-    const otpCode = linkData.properties.email_otp || 'VERIFY';
+    const otpCode = linkData.properties.email_otp;
+    if (!otpCode || !linkData.user?.id) {
+      return NextResponse.json({ error: 'Unable to issue a verification code.' }, { status: 503 });
+    }
 
     // Register active OTP: valid for 15 minutes, immediately invalidating any prior code
     if (otpCode) {
@@ -62,7 +65,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (!emailResult.success) {
-      console.warn('[SEND VERIFICATION EMAIL NOTICE]', emailResult.error);
+      return NextResponse.json({ error: 'Email could not be sent. Please retry.' }, { status: 503 });
     }
 
     return NextResponse.json({
@@ -70,8 +73,6 @@ export async function POST(request: NextRequest) {
       message: `Verification code sent to ${rawEmail}.`,
       expiresIn: 900, // 15 minutes
       resendCooldown: 60, // 1 minute
-      // For seamless local testing only: return otp in non-production
-      ...(process.env.NODE_ENV !== 'production' ? { devOtp: otpCode } : {}),
     });
   } catch (err) {
     console.error('[SEND VERIFICATION EXCEPTION]', err);

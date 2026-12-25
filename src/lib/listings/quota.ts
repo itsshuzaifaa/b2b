@@ -48,11 +48,12 @@ export async function checkCombinedListingQuota(
   let openWtbCount = 0;
 
   if (params.companyId) {
-    const { count } = await admin
+    const { count, error } = await admin
       .from('products')
       .select('*', { count: 'exact', head: true })
       .eq('company_id', params.companyId)
       .eq('status', 'active');
+    if (error) throw error;
     activeWtsCount = count ?? 0;
   }
 
@@ -74,7 +75,8 @@ export async function checkCombinedListingQuota(
       wtbQuery = wtbQuery.ilike('buyer_email', normalizedEmail);
     }
 
-    const { count } = await wtbQuery;
+    const { count, error } = await wtbQuery;
+    if (error) throw error;
     openWtbCount = count ?? 0;
   }
 

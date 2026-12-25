@@ -123,10 +123,6 @@ function ResetPasswordContent() {
         setCodeSent(true);
         setCountdown(60);
         setInfoMsg(`Verification code sent to ${cleanEmail}. Please enter the 6 digits below.`);
-        // In local development, if devOtp provided, log for convenience
-        if (data.devOtp) {
-          console.info('[DEV OTP NOTIFICATION]', data.devOtp);
-        }
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Failed to send verification code.');

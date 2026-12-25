@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reportServiceFailure } from '@/lib/monitoring/report-failure';
 import { createAdminClient } from '@/lib/supabase/server';
 import { fetchAllRows } from '@/lib/supabase/paginate';
 import { quotePostgrestValue } from '@/lib/supabase/filter-utils';
@@ -273,6 +274,7 @@ export async function GET(req: NextRequest) {
     });
   } catch (err) {
     console.error('[GET MATCHES ERROR]', err);
+    reportServiceFailure('matches.read');
     return NextResponse.json(
       { success: false, error: 'Failed to fetch matches' },
       { status: 500 }
@@ -328,6 +330,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ success: true });
   } catch (err) {
     console.error('[POST MATCHES ERROR]', err);
+    reportServiceFailure('matches.process');
     return NextResponse.json(
       { success: false, error: 'Failed to process match action' },
       { status: 500 }

@@ -131,7 +131,9 @@ export default function ListingsPage() {
   useEffect(() => {
     let isCancelled = false;
 
+    let revision = 0;
     const reload = async () => {
+      const request = ++revision;
       try {
         localStorage.removeItem('b2b_seller_listings_real_v2');
         localStorage.removeItem('b2b_seller_listings_v1');
@@ -169,7 +171,7 @@ export default function ListingsPage() {
             const res = await fetch(`/api/products?companyId=${encodeURIComponent(company.id)}`);
             if (res.ok && !isCancelled) {
               const data = await res.json();
-              if (data.success && Array.isArray(data.products) && data.products.length > 0) {
+              if (data.success && Array.isArray(data.products)) {
                 const dbMapped: ListingItem[] = data.products.map((p: any) => ({
                   id: p.id,
                   lotType: 'WTS' as const,
@@ -197,15 +199,14 @@ export default function ListingsPage() {
                   contactPhone: company.phone || '',
                 }));
 
-                const mergedMap = new Map<string, ListingItem>();
-                currentWtsItems.forEach((item) => mergedMap.set(item.id, item));
-                dbMapped.forEach((item) => {
-                  const local = mergedMap.get(item.id);
-                  mergedMap.set(item.id, local
-                    ? { ...local, status: item.status, available: item.available }
-                    : item);
+                const localById = new Map(currentWtsItems.map(item => [item.id, item]));
+                currentWtsItems = dbMapped.map(item => {
+                  const local = localById.get(item.id);
+                  return local ? {
+                    ...local, ...item, brand: local.brand, condition: local.condition,
+                    itemCode: local.itemCode, unpublishedAt: item.status === 'Unpublished' ? local.unpublishedAt : undefined,
+                  } : item;
                 });
-                currentWtsItems = Array.from(mergedMap.values());
               }
             }
           } catch {}
@@ -259,9 +260,10 @@ export default function ListingsPage() {
           try {
             const { getBuyerWtbRequests } = await import('@/lib/actions/wtb');
             const dbWtbs = await getBuyerWtbRequests(company.email);
-            if (Array.isArray(dbWtbs) && dbWtbs.length > 0) {
+            if (Array.isArray(dbWtbs)) {
+              wtbLots.length = 0;
               dbWtbs.forEach((w: any) => {
-                if (!wtbLots.some((existing) => existing.id === w.id)) {
+                if (w.status === 'open') {
                   wtbLots.push({
                     id: w.id,
                     lotType: 'WTB' as const,
@@ -293,7 +295,7 @@ export default function ListingsPage() {
         const combinedLots = [...currentWtsItems, ...wtbLots].filter(
           (l) => !isAccountDeleted(l.companyId || l.company_id, l.contactEmail)
         );
-        if (!isCancelled) {
+        if (!isCancelled && request === revision) {
           setListings(combinedLots);
           try {
             localStorage.setItem(STORAGE_KEY, JSON.stringify(currentWtsItems));
@@ -361,6 +363,7 @@ export default function ListingsPage() {
           processListingsLifecycle(currentListings);
 
         if (hasChanges) {
+          if (newlyUnpublished.length && !(await persistStatus(newlyUnpublished.map(item => item.id), 'archived'))) return;
           saveListings(updatedListings);
           window.dispatchEvent(new CustomEvent('b2b_listings_updated'));
 
@@ -375,7 +378,7 @@ export default function ListingsPage() {
           const recipientEmail = company?.contact_email || company?.email;
           if (recipientEmail && unnotified.length > 0) {
             try {
-              await fetch('/api/listings/notify-inactivated', {
+              const notification = await fetch('/api/listings/notify-inactivated', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
@@ -383,6 +386,7 @@ export default function ListingsPage() {
                     email: recipientEmail,
                     recipientName: company?.contact_name || company?.name || 'Wholesale Partner',
                     companyName: company?.name,
+                    listingId: l.id,
                     listingTitle: l.title,
                     itemCode: l.itemCode,
                     category: l.category,
@@ -391,7 +395,7 @@ export default function ListingsPage() {
                 }),
               });
 
-              // Mark unpublishNotificationSent: true
+              if (!notification.ok || (await notification.json()).sentCount !== unnotified.length) return;
               const marked = updatedListings.map((l) => {
                 if (unnotified.some((u) => u.id === l.id)) {
                   return { ...l, unpublishNotificationSent: true };
@@ -417,16 +421,32 @@ export default function ListingsPage() {
   function saveListings(items: ListingItem[]) {
     setListings(items);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(items.filter(item => item.lotType !== 'WTB')));
     } catch {
       // ignore
     }
+  }
+
+  async function persistStatus(ids: string[], status: 'active' | 'archived') {
+    try {
+      const response = await fetch('/api/products', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, status }),
+      });
+      const result = await response.json();
+      if (response.ok && result.success && result.count === ids.length) return true;
+      setFeedbackMessage(result.error || 'Listing status could not be confirmed.');
+    } catch {
+      setFeedbackMessage('Could not confirm the listing status. Refresh and try again.');
+    }
+    return false;
   }
 
   // Bulk / Single Republish handler (resets 14-day timer)
   const handleRepublish = async (ids: string[]) => {
     if (!ids || ids.length === 0) return;
 
+    if (!(await persistStatus(ids, 'active'))) return;
     const { updatedListings, republishedCount } = republishListingItems(listings, ids);
     saveListings(updatedListings);
     setSelectedUnpublishedIds((prev) => prev.filter((id) => !ids.includes(id)));
@@ -440,16 +460,6 @@ export default function ListingsPage() {
       window.dispatchEvent(new CustomEvent('b2b_listings_updated'));
     } catch {}
 
-    // Synchronize to Supabase if available
-    try {
-      await fetch('/api/products', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ids, status: 'active' }),
-      });
-    } catch (err) {
-      console.warn('[REPUBLISH API SYNC NOTICE]', err);
-    }
   };
 
   // Bulk / Single Permanent Deletion handler
@@ -489,6 +499,8 @@ export default function ListingsPage() {
 
   // Helper to simulate 14-day expiration (for instant live testing/demo)
   const handleSimulateInactivation = async (id: string) => {
+    if (!(await persistStatus([id], 'archived'))) return;
+    let sent = false;
     const updated = listings.map((l) => {
       if (l.id === id) {
         return {
@@ -509,24 +521,26 @@ export default function ListingsPage() {
     const recipientEmail = company?.contact_email || company?.email;
     if (recipientEmail && targetItem) {
       try {
-        await fetch('/api/listings/notify-inactivated', {
+        const response = await fetch('/api/listings/notify-inactivated', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             email: recipientEmail,
             recipientName: company?.contact_name || company?.name || 'Wholesale Partner',
             companyName: company?.name,
+            listingId: targetItem.id,
             listingTitle: targetItem.title,
             itemCode: targetItem.itemCode,
             category: targetItem.category,
             unitPrice: targetItem.unitPrice,
           }),
         });
+        sent = response.ok && (await response.json()).sentCount === 1;
       } catch {}
     }
 
     setFeedbackMessage(
-      `Listing "${targetItem?.title || id}" was unpublished (14-day limit reached) and notification email dispatched. Check the Unpublished tab!`
+      `Listing "${targetItem?.title || id}" was unpublished (14-day limit reached). ${sent ? 'Email accepted for delivery.' : 'Email delivery unconfirmed.'} Check the Unpublished tab!`
     );
     setTimeout(() => setFeedbackMessage(null), 6000);
   };
@@ -551,7 +565,7 @@ export default function ListingsPage() {
   };
 
   // Final Submit from standalone memoized ListingFormModal
-  const handleSaveListing = (formData: any) => {
+  const handleSaveListing = async (formData: any) => {
     const isSpecialPricing = formData.pricingType === 'neg' || formData.pricingType === 'poa';
     const effectivePrice = isSpecialPricing ? 0 : formData.unitPrice;
     const finalSku = formData.ean || 'n/a';
@@ -595,6 +609,25 @@ export default function ListingsPage() {
         }
         return l;
       });
+      if (editingItem.lotType !== 'WTB') {
+        try {
+          const response = await fetch('/api/products', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id: editingItem.id, title: formData.title, description: finalDescription,
+              condition: formData.condition, barcodeOrSku: finalSku, unitPrice: effectivePrice,
+              quantityAvailable: formData.available, moq: formData.moq,
+              categorySlug: formData.category.toLowerCase().replace(/ & /g, '-').replace(/ /g, '-'),
+              isHot: formData.status === 'Hot',
+              status: editingItem.status === 'Unpublished' ? 'archived' : editingItem.status === 'Draft' ? 'draft' : 'active',
+            }),
+          });
+          if (!response.ok || !(await response.json()).success) throw new Error();
+        } catch {
+          setFeedbackMessage('Could not save the listing. Refresh and try again.');
+          return;
+        }
+      }
       saveListings(updated);
     } else {
       const newItem: ListingItem = {

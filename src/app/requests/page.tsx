@@ -55,7 +55,7 @@ function RequestsContent() {
       // 3. Supabase Public WTBs
       let supabaseMapped: TradingBoardItem[] = [];
       try {
-        const supabaseData = await getPublicWtbRequests();
+        const supabaseData = await getPublicWtbRequests(true);
         if (Array.isArray(supabaseData) && supabaseData.length > 0) {
           supabaseMapped = supabaseData.map((req) => ({
             id: req.id,
@@ -114,14 +114,11 @@ function RequestsContent() {
 
   // Handle ?create=true query parameter
   useEffect(() => {
-    if (searchParams.get('create') === 'true') {
-      if (!isLoggedIn) {
-        setAuthGateOpen(true);
-      } else {
-        setCreateWtbOpen(true);
-      }
+    if (searchParams.get('create') === 'true' && !isLoading) {
+      setAuthGateOpen(!isLoggedIn);
+      setCreateWtbOpen(isLoggedIn);
     }
-  }, [searchParams, isLoggedIn]);
+  }, [searchParams, isLoggedIn, isLoading]);
 
   // Categories list
   const categoriesList = useMemo(() => {

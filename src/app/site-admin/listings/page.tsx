@@ -2,9 +2,6 @@
 
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-  suspendListing,
-  suspendListings,
-  reinstateListing,
   deleteListing,
   deleteListings,
   type AdminModeratedListing,
@@ -160,8 +157,8 @@ export default function SiteAdminListingsPage() {
 
     // 2. Fetch live WTB requests (BUY)
     try {
-      const { getPublicWtbRequests } = await import('@/lib/actions/wtb');
-      const liveWtbs = await getPublicWtbRequests();
+      const { getModerationWtbs } = await import('@/lib/actions/wtb');
+      const liveWtbs = await getModerationWtbs();
       if (Array.isArray(liveWtbs)) {
         wtbItems = liveWtbs.map((w: any) => ({
           id: w.id,
@@ -227,21 +224,36 @@ export default function SiteAdminListingsPage() {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('b2b_admin_update'));
   };
 
-  const handleConfirmSuspend = (e: React.FormEvent) => {
+  async function changeStatus(ids: string[], status: 'suspended' | 'active') {
+    try {
+      const response = await fetch('/api/products', {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids, status }),
+      });
+      const result = await response.json();
+      if (response.ok && result.success && result.count === ids.length) return true;
+      setLoadError(result.error || 'Could not confirm the listing status.');
+    } catch {
+      setLoadError('Could not confirm the listing status. Refresh and retry.');
+    }
+    return false;
+  }
+
+  const handleConfirmSuspend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!suspendTargetProduct) return;
-    suspendListing(suspendTargetProduct.id, suspendReason);
+    if (!(await changeStatus([suspendTargetProduct.id], 'suspended'))) return;
     showNotice(`Listing "${suspendTargetProduct.title}" has been suspended from the live trading board.`);
     setSuspendTargetProduct(null);
     loadData();
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('b2b_admin_update'));
   };
 
-  const handleConfirmBulkSuspend = (e: React.FormEvent) => {
+  const handleConfirmBulkSuspend = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedIds.length) return;
     const count = selectedIds.length;
-    suspendListings(selectedIds, bulkSuspendReason);
+    if (!(await changeStatus(selectedIds, 'suspended'))) return;
     showNotice(`${count} ${count === 1 ? 'listing has' : 'listings have'} been suspended from the live trading board.`);
     setSelectedIds([]);
     setBulkSuspendOpen(false);
@@ -249,8 +261,8 @@ export default function SiteAdminListingsPage() {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('b2b_admin_update'));
   };
 
-  const handleReinstate = (id: string, title: string) => {
-    reinstateListing(id);
+  const handleReinstate = async (id: string, title: string) => {
+    if (!(await changeStatus([id], 'active'))) return;
     showNotice(`Listing "${title}" is now active on the live trading board.`);
     loadData();
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('b2b_admin_update'));

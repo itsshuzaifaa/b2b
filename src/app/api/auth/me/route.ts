@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { reportServiceFailure } from '@/lib/monitoring/report-failure';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { isUserAdmin } from '@/lib/auth/guards';
 import type { Company, UserRole, MembershipTier, ApprovalStatus } from '@/types/database';
@@ -17,12 +18,13 @@ export async function GET(request: NextRequest) {
 
     // Query companies table strictly by user_id
     let companyRow: any = null;
-    const { data: byUserId } = await admin
+    const { data: byUserId, error: lookupError } = await admin
       .from('companies')
       .select('*')
       .eq('user_id', user.id)
       .maybeSingle();
 
+    if (lookupError) throw lookupError;
     if (byUserId) {
       companyRow = byUserId;
     }
@@ -50,11 +52,11 @@ export async function GET(request: NextRequest) {
         tier: 'bronze',
       }).select('*').maybeSingle();
 
+      if (!newComp) throw new Error('Company profile unavailable');
       companyRow = newComp;
     }
 
-    const rawTiers = [companyRow?.tier, companyRow?.membership_tier, metadata.membership_tier, metadata.tier].filter(Boolean);
-    const effectiveTier = (rawTiers.includes('gold') ? 'gold' : rawTiers.includes('silver') ? 'silver' : 'bronze') as MembershipTier;
+    const effectiveTier: MembershipTier = companyRow.tier || 'bronze';
 
     // SECURITY MANDATE: Approval status is determined strictly from companies.approval_status in the database.
     // NEVER trust user_metadata or client-provided flags.
@@ -133,6 +135,7 @@ export async function GET(request: NextRequest) {
       throw err;
     }
     console.error('[/api/auth/me EXCEPTION]', err);
+    reportServiceFailure('auth.me');
     return NextResponse.json({ authenticated: false, error: 'Internal error' }, { status: 500 });
   }
 }

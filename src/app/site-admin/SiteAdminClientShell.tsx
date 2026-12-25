@@ -29,6 +29,7 @@ import {
   Menu,
   X,
   Shield,
+  Activity,
 } from 'lucide-react';
 
 interface AdminPermissionsContextValue {
@@ -156,11 +157,12 @@ export function SiteAdminClientShell({
     { label: 'Listing moderation', href: '/site-admin/listings', icon: ShieldAlert, requiredPermission: 'listings.view' },
     { label: 'Seller messaging', href: '/site-admin/messages', icon: MessageSquare, requiredPermission: 'messages.view' },
     { label: 'Staff & Permissions', href: '/site-admin/staff', icon: Shield, requiredPermission: 'staff.view' },
+    { label: 'System Health', href: '/site-admin/system-health', icon: Activity, requiredPermission: null },
     { label: 'Edit profile', href: '/site-admin/profile', icon: UserCheck, requiredPermission: null },
   ];
 
   const navItems = allNavItems.filter(
-    (item) => !item.requiredPermission || can(item.requiredPermission)
+    (item) => (item.href !== '/site-admin/system-health' || adminRole === 'super_admin') && (!item.requiredPermission || can(item.requiredPermission))
   );
 
   const requiredPathPermission = getRequiredPermissionForPath(pathname);

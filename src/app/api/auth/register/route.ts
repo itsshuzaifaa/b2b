@@ -41,28 +41,6 @@ export async function POST(request: NextRequest) {
     const appUrl = await getDynamicAppUrl(request);
     const redirectUrl = `${appUrl}/auth/callback`;
 
-    // 0. Clean up any previous unverified registration attempts with this email or username
-    // Ensures usernames are NOT locked in unless email is verified!
-    try {
-      const timeoutPromise = new Promise<{ data: { users: any[] } | null }>((resolve) =>
-        setTimeout(() => resolve({ data: null }), 1500)
-      );
-      const listPromise = admin.auth.admin.listUsers({ page: 1, perPage: 1000 });
-      const raceResult = await Promise.race([listPromise, timeoutPromise]);
-      const existingUsers = (raceResult as any)?.data?.users || [];
-      for (const u of existingUsers) {
-        const uMetaUsername = (u.user_metadata?.username as string | undefined)?.toLowerCase();
-        if (!u.email_confirmed_at && (u.email?.toLowerCase() === email || uMetaUsername === username)) {
-          await admin.auth.admin.deleteUser(u.id);
-          await admin.from('companies').delete().eq('user_id', u.id);
-          await admin.from('product_inquiries').delete().eq('buyer_email', email);
-          await admin.from('wtb_requests').delete().eq('buyer_email', email);
-        }
-      }
-    } catch (cleanupErr) {
-      console.warn('[PRE-REGISTER CLEANUP NOTICE]', cleanupErr);
-    }
-
     // 1. Create user in Supabase Auth via Admin API
     let userId: string | null = null;
     const { data: userData, error: createError } = await admin.auth.admin.createUser({
@@ -136,7 +114,8 @@ export async function POST(request: NextRequest) {
     }).select('id').single();
 
     if (compInsertError) {
-      console.error('[REGISTER COMPANY INSERT ERROR]', compInsertError);
+      if (userId) await admin.auth.admin.deleteUser(userId);
+      return NextResponse.json({ error: 'Could not create the company profile. Please retry.' }, { status: 500 });
     }
 
     const companyId = compInsert?.id || userId;
@@ -171,7 +150,7 @@ export async function POST(request: NextRequest) {
     });
 
     if (linkError || !linkData?.properties) {
-      console.error('[REGISTER GENERATE LINK ERROR]', linkError);
+      return NextResponse.json({ error: 'Request a new verification code to continue.' }, { status: 503 });
     }
 
     const otpCode = linkData?.properties?.email_otp || '';
@@ -181,6 +160,9 @@ export async function POST(request: NextRequest) {
       : `${appUrl}/verify-email?email=${encodeURIComponent(email)}`;
 
     // 4. Dispatch the ONE official branded B2B LINK verification email via Resend
+    if (!otpCode) {
+      return NextResponse.json({ error: 'Request a new verification code to continue.' }, { status: 503 });
+    }
     if (otpCode) {
       saveVerificationCode(email, otpCode, userId);
 
@@ -192,7 +174,7 @@ export async function POST(request: NextRequest) {
       });
 
       if (!emailResult.success) {
-        console.warn('[REGISTER EMAIL DISPATCH NOTICE]', emailResult.error);
+        return NextResponse.json({ error: 'Email delivery failed. Request a new verification code.' }, { status: 503 });
       }
     }
 
